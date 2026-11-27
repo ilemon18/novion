@@ -11,6 +11,7 @@
 //! 已归档 subtree is always synced into its own folder page.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -26,6 +27,9 @@ use crate::workspace::{self, COMPLETED_ID, TRASH_ID};
 
 /// Notion accepts at most 100 children per request.
 const MAX_BLOCKS: usize = 100;
+/// Notion requires a table to be created with at least one `table_row`.
+/// Inline this many rows in the create request; append the rest afterwards.
+const TABLE_ROWS_INLINE: usize = MAX_BLOCKS - 1;
 /// Single-part upload limit; anything bigger degrades to a text placeholder.
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
@@ -311,6 +315,62 @@ fn apply_asset_results(nodes: &mut [BlockNode], uploads: &ImageUploads) {
 
 // ------------------------------------------------------------------ writing
 
+fn is_table(node: &BlockNode) -> bool {
+    node.block.get("type").and_then(Value::as_str) == Some("table")
+}
+
+fn inline_child_count(node: &BlockNode) -> usize {
+    if is_table(node) {
+        node.children.len().min(TABLE_ROWS_INLINE)
+    } else {
+        0
+    }
+}
+
+fn request_cost(node: &BlockNode) -> usize {
+    1 + inline_child_count(node)
+}
+
+/// Notion cannot create a table before its rows exist: the API requires
+/// `table.children` in the table block itself. Inline the leading rows and let
+/// `append_tree` queue the remainder under the new table id.
+fn request_block(node: &BlockNode) -> Value {
+    let mut value = node.block.clone();
+    if is_table(node) {
+        let rows: Vec<Value> = node
+            .children
+            .iter()
+            .take(TABLE_ROWS_INLINE)
+            .map(|row| row.block.clone())
+            .collect();
+        if let Some(table) = value.get_mut("table").and_then(Value::as_object_mut) {
+            table.insert("children".to_string(), Value::Array(rows));
+        }
+    }
+    value
+}
+
+/// Splits one level into requests that stay inside Notion's block limit,
+/// counting table rows inlined into the table payload.
+fn chunk_ranges(level: &[BlockNode], max: usize) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    let mut cost = 0;
+    for (index, node) in level.iter().enumerate() {
+        let node_cost = request_cost(node);
+        if index > start && cost + node_cost > max {
+            ranges.push(start..index);
+            start = index;
+            cost = 0;
+        }
+        cost += node_cost;
+    }
+    if start < level.len() {
+        ranges.push(start..level.len());
+    }
+    ranges
+}
+
 /// Appends blocks to a page/block, walking children level by level because
 /// Notion nests at most two levels per request.
 async fn append_tree(
@@ -323,9 +383,9 @@ async fn append_tree(
         if level.is_empty() {
             continue;
         }
-        let mut created: Vec<String> = Vec::with_capacity(level.len());
-        for chunk in level.chunks(MAX_BLOCKS) {
-            let values: Vec<Value> = chunk.iter().map(|node| node.block.clone()).collect();
+        for range in chunk_ranges(level, MAX_BLOCKS) {
+            let chunk = &level[range];
+            let values: Vec<Value> = chunk.iter().map(request_block).collect();
             let response = client
                 .patch(
                     &format!("/blocks/{parent}/children"),
@@ -347,22 +407,17 @@ async fn append_tree(
                     "Notion returned a different number of blocks than were sent; the content may be incomplete",
                 ));
             }
-            created.extend(
-                results
-                    .iter()
-                    .filter_map(|item| item.get("id").and_then(Value::as_str))
-                    .map(str::to_string),
-            );
-        }
-        if created.len() != level.len() {
-            return Err(AppError::new(
-                "notion_append_failed",
-                "Notion did not return ids for every appended block",
-            ));
-        }
-        for (node, id) in level.iter().zip(created) {
-            if !node.children.is_empty() {
-                queue.push((id, node.children.as_slice()));
+            for (node, result) in chunk.iter().zip(results) {
+                let id = result.get("id").and_then(Value::as_str).ok_or_else(|| {
+                    AppError::new(
+                        "notion_append_failed",
+                        "Notion did not return ids for every appended block",
+                    )
+                })?;
+                let inlined = inline_child_count(node);
+                if node.children.len() > inlined {
+                    queue.push((id.to_string(), &node.children[inlined..]));
+                }
             }
         }
     }
@@ -1976,5 +2031,86 @@ mod tests {
                 ..FolderPlan::default()
             }
         );
+    }
+
+    fn table_doc(rows: usize) -> Value {
+        let content: Vec<Value> = (0..rows)
+            .map(|index| {
+                json!({
+                    "type": "tableRow",
+                    "content": [
+                        {
+                            "type": "tableCell",
+                            "content": [{
+                                "type": "paragraph",
+                                "content": [{ "type": "text", "text": format!("r{index}") }],
+                            }],
+                        },
+                        {
+                            "type": "tableCell",
+                            "content": [{
+                                "type": "paragraph",
+                                "content": [{ "type": "text", "text": "x" }],
+                            }],
+                        },
+                    ],
+                })
+            })
+            .collect();
+        json!({
+            "type": "doc",
+            "content": [{ "type": "table", "content": content }],
+        })
+    }
+
+    #[test]
+    fn table_requests_embed_rows_in_the_table_payload() {
+        let blocks = notion_blocks::convert_doc(&table_doc(2));
+        let value = request_block(&blocks[0]);
+        assert_eq!(value["type"], "table");
+        assert!(value.get("children").is_none());
+        let rows = value["table"]["children"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["type"], "table_row");
+            assert_eq!(row["table_row"]["cells"].as_array().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn large_tables_inline_the_request_limit_and_leave_the_rest() {
+        let blocks = notion_blocks::convert_doc(&table_doc(120));
+        let table = &blocks[0];
+        assert_eq!(table.children.len(), 120);
+        assert_eq!(inline_child_count(table), TABLE_ROWS_INLINE);
+        assert_eq!(request_cost(table), MAX_BLOCKS);
+        let value = request_block(table);
+        assert_eq!(
+            value["table"]["children"].as_array().unwrap().len(),
+            TABLE_ROWS_INLINE
+        );
+        assert_eq!(table.children.len() - inline_child_count(table), 21);
+    }
+
+    #[test]
+    fn chunk_ranges_stay_inside_the_block_limit() {
+        let mut level = notion_blocks::convert_doc(&table_doc(120));
+        for _ in 0..10 {
+            level.push(BlockNode {
+                block: json!({
+                    "object": "block",
+                    "type": "paragraph",
+                    "paragraph": { "rich_text": [] },
+                }),
+                children: Vec::new(),
+            });
+        }
+        let ranges = chunk_ranges(&level, MAX_BLOCKS);
+        let costs: Vec<usize> = ranges
+            .iter()
+            .map(|range| level[range.clone()].iter().map(request_cost).sum())
+            .collect();
+        assert_eq!(costs, vec![MAX_BLOCKS, 10]);
+        assert!(costs.iter().all(|cost| *cost <= MAX_BLOCKS));
     }
 }

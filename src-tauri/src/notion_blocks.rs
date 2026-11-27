@@ -177,21 +177,24 @@ fn convert_node(node: &Value, depth: usize) -> Vec<BlockNode> {
         }
 
         "table" => {
+            // Notion requires every row to have exactly `table_width` cells;
+            // normalise ragged input here so the writer can send the rows
+            // without a second validation pass.
             let width = content
-                .first()
-                .map(|row| node_content(row).len())
-                .unwrap_or(1)
-                .max(1);
-            let rows: Vec<BlockNode> = content
                 .iter()
-                .map(|row| {
-                    let cells: Vec<Value> = node_content(row)
-                        .iter()
-                        .map(|cell| Value::Array(rich_text_of_node(cell)))
-                        .collect();
-                    BlockNode::leaf(block("table_row", json!({ "cells": cells })))
-                })
+                .map(|row| node_content(row).len())
+                .max()
+                .unwrap_or(0)
+                .max(1);
+            let mut rows: Vec<BlockNode> = content
+                .iter()
+                .map(|row| table_row(node_content(row), width))
                 .collect();
+            // A table must contain at least one row, even when the editor node
+            // has no children yet.
+            if rows.is_empty() {
+                rows.push(table_row(&[], width));
+            }
             vec![BlockNode {
                 block: block(
                     "table",
@@ -276,6 +279,20 @@ fn list_items(items: &[Value], kind: &str, depth: usize) -> Vec<BlockNode> {
         });
     }
     out
+}
+
+/// One Notion `table_row` with exactly `width` cells. Missing cells become
+/// empty rich text so every row matches the table's declared width.
+fn table_row(cells: &[Value], width: usize) -> BlockNode {
+    let cells: Vec<Value> = (0..width)
+        .map(|index| {
+            cells
+                .get(index)
+                .map(|cell| Value::Array(rich_text_of_node(cell)))
+                .unwrap_or_else(|| Value::Array(Vec::new()))
+        })
+        .collect();
+    BlockNode::leaf(block("table_row", json!({ "cells": cells })))
 }
 
 // --------------------------------------------------------------- rich text
@@ -667,10 +684,12 @@ fn convert_block(block: &Value) -> Option<Value> {
             }))
         }
 
-        "image" => image_src(block).map(|src| json!({
-            "type": "image",
-            "attrs": { "src": src },
-        })),
+        "image" => image_src(block).map(|src| {
+            json!({
+                "type": "image",
+                "attrs": { "src": src },
+            })
+        }),
 
         "callout" => {
             let mut content = vec![paragraph_of(rich_array(block, "callout"))];
@@ -826,10 +845,7 @@ pub fn rich_to_inline(rich: &[Value]) -> Vec<Value> {
             }
             // mentions and anything else only carry their flattened text
             _ => {
-                let text = item
-                    .get("plain_text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let text = item.get("plain_text").and_then(Value::as_str).unwrap_or("");
                 if !text.is_empty() {
                     out.push(json!({ "type": "text", "text": text }));
                 }
@@ -976,10 +992,7 @@ mod tests {
             "content": [{ "type": "image", "attrs": { "src": "assets/img_1.png" } }]
         });
         let blocks = convert_doc(&doc);
-        assert_eq!(
-            blocks[0].block["image"][ASSET_MARKER],
-            "assets/img_1.png"
-        );
+        assert_eq!(blocks[0].block["image"][ASSET_MARKER], "assets/img_1.png");
     }
 
     #[test]
@@ -1009,10 +1022,7 @@ mod tests {
         assert_eq!(content[0]["content"][0]["marks"][0]["type"], "bold");
         assert_eq!(content[1]["type"], "bulletList");
         assert_eq!(content[1]["content"][0]["type"], "listItem");
-        assert_eq!(
-            content[1]["content"][0]["content"][1]["type"],
-            "bulletList"
-        );
+        assert_eq!(content[1]["content"][0]["content"][1]["type"], "bulletList");
         assert_eq!(content[2]["type"], "taskList");
         assert_eq!(content[2]["content"][0]["attrs"]["checked"], true);
     }
@@ -1047,5 +1057,88 @@ mod tests {
         assert_eq!(back["content"][0]["type"], "heading");
         assert_eq!(back["content"][0]["attrs"]["level"], 1);
         assert_eq!(back["content"][1]["content"][0]["text"], "body");
+    }
+
+    fn table_cell(text: &str) -> Value {
+        json!({
+            "type": "tableCell",
+            "content": [{
+                "type": "paragraph",
+                "content": [{ "type": "text", "text": text }],
+            }],
+        })
+    }
+
+    #[test]
+    fn tables_keep_a_rectangular_shape() {
+        let doc = json!({
+            "type": "doc",
+            "content": [{
+                "type": "table",
+                "content": [
+                    { "type": "tableRow", "content": [table_cell("A"), table_cell("B")] },
+                    { "type": "tableRow", "content": [table_cell("1"), table_cell("2")] },
+                ],
+            }],
+        });
+        let blocks = convert_doc(&doc);
+        let table = &blocks[0];
+        assert_eq!(table.block["type"], "table");
+        assert_eq!(table.block["table"]["table_width"], 2);
+        assert_eq!(table.children.len(), 2);
+        for row in &table.children {
+            assert_eq!(row.block["type"], "table_row");
+            assert_eq!(row.block["table_row"]["cells"].as_array().unwrap().len(), 2);
+        }
+        assert_eq!(
+            table.children[0].block["table_row"]["cells"][0][0]["text"]["content"],
+            "A"
+        );
+    }
+
+    #[test]
+    fn ragged_table_rows_are_padded_to_the_widest_row() {
+        let doc = json!({
+            "type": "doc",
+            "content": [{
+                "type": "table",
+                "content": [
+                    { "type": "tableRow", "content": [table_cell("A")] },
+                    { "type": "tableRow", "content": [table_cell("1"), table_cell("2"), table_cell("3")] },
+                ],
+            }],
+        });
+        let blocks = convert_doc(&doc);
+        let table = &blocks[0];
+        assert_eq!(table.block["table"]["table_width"], 3);
+        let first = table.children[0].block["table_row"]["cells"]
+            .as_array()
+            .unwrap();
+        assert_eq!(first.len(), 3);
+        assert!(first[1].as_array().unwrap().is_empty());
+        assert_eq!(
+            table.children[1].block["table_row"]["cells"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn empty_tables_get_one_empty_row() {
+        let doc = json!({
+            "type": "doc",
+            "content": [{ "type": "table", "content": [] }],
+        });
+        let blocks = convert_doc(&doc);
+        let table = &blocks[0];
+        assert_eq!(table.block["table"]["table_width"], 1);
+        assert_eq!(table.children.len(), 1);
+        let cells = table.children[0].block["table_row"]["cells"]
+            .as_array()
+            .unwrap();
+        assert_eq!(cells.len(), 1);
+        assert!(cells[0].as_array().unwrap().is_empty());
     }
 }

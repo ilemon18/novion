@@ -8,6 +8,8 @@ Novion pushes the active workspace to a page in Notion. The mirror is
 
 - Every folder becomes a Notion page nested under its local parent.
 - Every note becomes a child page whose body is converted from Novion blocks.
+- Tables become native Notion tables. Rows and cell text are preserved; merged
+  cells are not representable in the Notion API and become regular cells.
 - Notes in **已归档** are placed in a matching folder page.
 - Notes in **回收站** are removed from Notion (moved to the Notion trash).
 - If a note or folder is deleted permanently in Novion, its mapped Notion page
