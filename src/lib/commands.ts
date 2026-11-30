@@ -1,5 +1,7 @@
 import {
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Bold,
   CheckSquare,
@@ -36,6 +38,7 @@ import {
   Underline,
   Archive,
   Laptop,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { api, errorMessage } from "@/lib/tauri";
@@ -45,6 +48,21 @@ import { getActiveEditor } from "@/lib/editor-registry";
 import { useUi } from "@/store/ui";
 import { useUpdate } from "@/store/update";
 import { parentForNewNode } from "@/lib/tree-targets";
+import {
+  activeTabId,
+  activeTabPinned,
+  canCycleTabs,
+  canPinActiveTab,
+  closeActiveOtherTabs,
+  closeActiveTab,
+  closeActiveTabsToRight,
+  closeAllTabs,
+  cycleTab,
+  hasCloseableTabs,
+  hasCloseableTabsToRight,
+  hasOtherCloseableTabs,
+  toggleActiveTabPin,
+} from "@/lib/tab-actions";
 import { t } from "@/i18n";
 import {
   COMPLETED_ID,
@@ -411,6 +429,78 @@ export const COMMANDS: Command[] = [
     icon: ArrowDown,
     available: hasDoc,
     run: () => stepDoc(1),
+  },
+  {
+    id: "tabs.next",
+    title: "Next tab",
+    keywords: ["next", "tab", "标签页", "下一个"],
+    group: "view",
+    icon: ArrowRight,
+    available: canCycleTabs,
+    run: () => cycleTab(1),
+  },
+  {
+    id: "tabs.previous",
+    title: "Previous tab",
+    keywords: ["previous", "tab", "标签页", "上一个"],
+    group: "view",
+    icon: ArrowLeft,
+    available: canCycleTabs,
+    run: () => cycleTab(-1),
+  },
+  {
+    id: "tabs.close",
+    title: "Close tab",
+    keywords: ["close", "tab", "关闭", "标签页"],
+    group: "view",
+    icon: X,
+    available: () => activeTabId() !== null,
+    run: closeActiveTab,
+  },
+  {
+    id: "tabs.closeOthers",
+    title: "Close other tabs",
+    keywords: ["close", "others", "tab", "关闭其他", "标签页"],
+    group: "view",
+    icon: X,
+    available: hasOtherCloseableTabs,
+    run: closeActiveOtherTabs,
+  },
+  {
+    id: "tabs.closeRight",
+    title: "Close tabs to the right",
+    keywords: ["close", "right", "tab", "关闭右侧", "标签页"],
+    group: "view",
+    icon: X,
+    available: hasCloseableTabsToRight,
+    run: closeActiveTabsToRight,
+  },
+  {
+    id: "tabs.closeAll",
+    title: "Close all tabs",
+    keywords: ["close", "all", "tab", "关闭全部", "标签页"],
+    group: "view",
+    icon: X,
+    available: hasCloseableTabs,
+    run: closeAllTabs,
+  },
+  {
+    id: "tabs.pin",
+    title: "Pin tab",
+    keywords: ["pin", "tab", "固定", "标签页"],
+    group: "view",
+    icon: Pin,
+    available: () => canPinActiveTab() && !activeTabPinned(),
+    run: toggleActiveTabPin,
+  },
+  {
+    id: "tabs.unpin",
+    title: "Unpin tab",
+    keywords: ["unpin", "tab", "取消固定", "标签页"],
+    group: "view",
+    icon: PinOff,
+    available: () => canPinActiveTab() && activeTabPinned(),
+    run: toggleActiveTabPin,
   },
   {
     id: "find.inDoc",

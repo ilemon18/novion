@@ -120,4 +120,21 @@ describe("Novion Paper theme", () => {
 
     expect(useUi.getState().docFont).toBe("system");
   });
+
+  it("keeps document tabs off for new and older profiles", async () => {
+    const fresh = memoryStorage();
+    const first = await loadUi(fresh);
+    expect(first.useUi.getState().features.tabs).toBe(false);
+
+    const older = memoryStorage({
+      "novion:features": JSON.stringify({
+        outline: true,
+        history: true,
+        bubbleMenu: true,
+        richBlocks: true,
+      }),
+    });
+    const second = await loadUi(older);
+    expect(second.useUi.getState().features.tabs).toBe(false);
+  });
 });

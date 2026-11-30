@@ -1,0 +1,99 @@
+import { memo, type MouseEvent } from "react";
+import { FileText, Pin, X } from "lucide-react";
+import { useWorkspace } from "@/store/workspace";
+import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
+import { TruncatedLabel } from "@/components/sidebar/TruncatedLabel";
+
+interface Props {
+  id: string;
+  active: boolean;
+  pinned: boolean;
+  onSelect: (id: string) => void;
+  onClose: (id: string) => void;
+  onContextMenu: (id: string, x: number, y: number) => void;
+}
+
+function TabItemImpl({ id, active, pinned, onSelect, onClose, onContextMenu }: Props) {
+  const t = useT();
+  // A tab only re-renders when its own node object changes (rename / move) or
+  // when it becomes active; editor typing never touches this component.
+  const node = useWorkspace((s) => s.nodes[id]);
+  const name = node?.name ?? "";
+
+  const context = (event: MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onContextMenu(id, event.clientX, event.clientY);
+  };
+
+  return (
+    <div
+      id={`tab-${id}`}
+      role="tab"
+      aria-selected={active}
+      aria-controls={`doc-panel-${id}`}
+      data-active-tab={active ? "true" : undefined}
+      data-no-window-drag
+      tabIndex={active ? 0 : -1}
+      onClick={() => onSelect(id)}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect(id);
+        }
+      }}
+      onContextMenu={context}
+      onAuxClick={(event) => {
+        // Middle click closes an unpinned tab, matching browser conventions.
+        if (event.button === 1 && !pinned) {
+          event.preventDefault();
+          onClose(id);
+        }
+      }}
+      className={cn(
+        "group relative flex h-8 min-w-[124px] max-w-[200px] flex-none cursor-default select-none items-center gap-1.5 rounded-md border px-2 text-[12.5px] outline-none transition-colors",
+        active
+          ? "border-border bg-background text-foreground shadow-sm"
+          : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+        "focus-visible:ring-2 focus-visible:ring-ring/35",
+      )}
+    >
+      {pinned ? (
+        <Pin className="size-3.5 shrink-0 rotate-45 text-brand" strokeWidth={2} />
+      ) : (
+        <FileText className="size-3.5 shrink-0 opacity-65" strokeWidth={1.8} />
+      )}
+      <TruncatedLabel
+        text={name}
+        fallback={<span className="text-muted-foreground/70">{t("Untitled")}</span>}
+        className="flex-1 text-[12.5px]"
+        side="bottom"
+      />
+      {!pinned && (
+        <button
+          type="button"
+          tabIndex={active ? 0 : -1}
+          aria-label={t("Close tab")}
+          title={t("Close tab")}
+          onClick={(event) => {
+            event.stopPropagation();
+            onClose(id);
+          }}
+          className={cn(
+            "-mr-0.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-opacity hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40",
+            active ? "opacity-70" : "opacity-0 group-hover:opacity-70",
+          )}
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+      {active && (
+        <span className="pointer-events-none absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-brand" />
+      )}
+    </div>
+  );
+}
+
+export const TabItem = memo(TabItemImpl);

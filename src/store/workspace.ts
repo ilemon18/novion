@@ -15,6 +15,7 @@ import {
   type SessionMemory,
 } from "@/lib/session-state";
 import { useUi } from "@/store/ui";
+import { useTabs } from "@/store/tabs";
 
 export type { NodeKind, TreeNode };
 
@@ -238,6 +239,28 @@ function revealForRename(id: string) {
   requestRename(id);
 }
 
+/**
+ * Any path that opens a document also ensures its tab exists. The tab store is
+ * intentionally unaware of the workspace tree, so this one-way call keeps the
+ * dependency graph acyclic.
+ */
+function rememberTab(id: string | null, nodes: Record<string, TreeNode>) {
+  if (!id || !useUi.getState().features.tabs) return;
+  if (nodes[id]?.kind === "doc") useTabs.getState().open(id);
+}
+
+/** Hydrates the tab list for a freshly loaded workspace root. */
+function loadTabs(rootPath: string, selectedId: string | null, nodes: Record<string, TreeNode>) {
+  if (!useUi.getState().features.tabs) return;
+  useTabs.getState().load(rootPath);
+  const valid = new Set<string>();
+  for (const node of Object.values(nodes)) {
+    if (node.kind === "doc") valid.add(node.id);
+  }
+  useTabs.getState().prune(valid);
+  rememberTab(selectedId, nodes);
+}
+
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
   ready: false,
   rootPath: "",
@@ -282,6 +305,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         redoStack: [],
         error: null,
       });
+      loadTabs(root, selectedId, nodes);
     } catch (err) {
       set({ ready: true, busy: false, error: errorMessage(err) });
     }
@@ -315,15 +339,20 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       redoStack: [],
       error: null,
     });
+    loadTabs(root, selectedId, nodes);
   },
 
   setError: (error) => set({ error }),
 
-  select: (id) => set({ selectedId: id }),
+  select: (id) => {
+    set({ selectedId: id });
+    rememberTab(id, get().nodes);
+  },
 
   reveal: (id) => {
     const { nodes, expanded } = get();
     set({ expanded: openedAbove(expanded, nodes, id), selectedId: id });
+    rememberTab(id, nodes);
   },
 
   focusFolder: (id) => {
@@ -396,6 +425,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       get().apply(res.workspace);
       if (target) set((s) => ({ expanded: { ...s.expanded, [target]: true } }));
       set({ selectedId: res.docId });
+      rememberTab(res.docId, get().nodes);
       revealForRename(res.docId);
       return res.docId;
     } catch (err) {
@@ -588,6 +618,22 @@ useWorkspace.subscribe((state, prev) => {
   if (state.expanded === prev.expanded) return;
   if (!state.ready || !state.rootPath) return;
   saveCollapsedFolders(localStorage, state.rootPath, state.nodes, state.expanded);
+});
+
+/**
+ * Deleted / purged documents must not leave stale tabs behind. The tab store
+ * keeps its own localStorage, so this subscription only prunes ids after the
+ * tree actually changed; renames and ordinary edits cost one Set build at most.
+ */
+useWorkspace.subscribe((state, prev) => {
+  if (!state.ready || !useUi.getState().features.tabs) return;
+  if (state.rootPath !== useTabs.getState().rootPath) return;
+  if (state.nodes === prev.nodes && state.rootPath === prev.rootPath) return;
+  const valid = new Set<string>();
+  for (const node of Object.values(state.nodes)) {
+    if (node.kind === "doc") valid.add(node.id);
+  }
+  useTabs.getState().prune(valid);
 });
 
 /**

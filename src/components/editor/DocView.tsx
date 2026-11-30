@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { api, errorMessage, type Backlink } from "@/lib/tauri";
 import { saveQueue } from "@/lib/save-scheduler";
-import { setActiveEditor } from "@/lib/editor-registry";
+import { clearActiveEditor, setActiveEditor } from "@/lib/editor-registry";
 import { decideExternalChange } from "@/lib/external-change";
 import { ancestorFolders, isTrashed, useWorkspace } from "@/store/workspace";
 import { useRemote } from "@/store/remote";
@@ -52,7 +52,7 @@ type Banner =
   | { kind: "external" }
   | null;
 
-export default function DocView({ docId }: { docId: string }) {
+export default function DocView({ docId, active = true }: { docId: string; active?: boolean }) {
   const t = useT();
   const rootPath = useWorkspace((s) => s.rootPath);
   const node = useWorkspace((s) => s.nodes[docId]);
@@ -132,7 +132,7 @@ export default function DocView({ docId }: { docId: string }) {
       setLoaded(null);
       setRevision((value) => value + 1);
       // don't leave the outline panel holding a destroyed editor
-      setActiveEditor(null);
+      clearActiveEditor(editorRef.current);
       setEditor(null);
     });
   }, [featuresRev, docKey]);
@@ -213,7 +213,7 @@ export default function DocView({ docId }: { docId: string }) {
     snapshotRef.current = null;
     setBanner(null);
     setOutline([]);
-    setActiveEditor(null);
+    clearActiveEditor(editorRef.current);
     setEditor(null);
     setLoaded(null);
     setRevision((value) => value + 1);
@@ -247,8 +247,9 @@ export default function DocView({ docId }: { docId: string }) {
     })();
     return () => {
       alive = false;
-      // persist the outgoing document before it loses the editor
-      void saveQueue.flush(docKey).finally(() => saveQueue.cancel(docKey));
+      // persist the outgoing document before it loses the editor; `release`
+      // keeps a newer view of the same doc from losing its queued write
+      void saveQueue.release(docKey);
     };
   }, [docId, docKey, rootPath, revision, setError]);
 
@@ -276,7 +277,7 @@ export default function DocView({ docId }: { docId: string }) {
    * banner or waits for the save/conflict path.
    */
   useEffect(() => {
-    if (loaded?.docId !== docId) return;
+    if (!active || loaded?.docId !== docId) return;
     let alive = true;
     const tick = async () => {
       try {
@@ -301,6 +302,8 @@ export default function DocView({ docId }: { docId: string }) {
         /* a transient stat failure is not worth a banner */
       }
     };
+    // Check once on activation, then keep polling only while visible.
+    void tick();
     const timer = window.setInterval(
       () => void tick(),
       sharedMode ? SHARED_STAMP_POLL_MS : STAMP_POLL_MS,
@@ -309,21 +312,26 @@ export default function DocView({ docId }: { docId: string }) {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [docId, docKey, loaded?.docId, reloadFromDisk, sharedMode]);
+  }, [active, docId, docKey, loaded?.docId, reloadFromDisk, sharedMode]);
 
-  // a global search hit asks this document to open the find bar on its term
+  // a global search hit asks the visible document to open find on its term
   useEffect(() => {
-    if (!findSeed) return;
+    if (!active || !findSeed) return;
     setFindOpen(true);
-  }, [findSeed, setFindOpen]);
+  }, [active, findSeed, setFindOpen]);
 
-  // commands in the palette act on whatever editor is open
-  useEffect(() => () => setActiveEditor(null), []);
+  // Only the visible tab owns the single active-editor slot. Hidden warm tabs
+  // keep their ProseMirror instance but must not receive palette commands.
+  useEffect(() => {
+    if (!active || !editor) return;
+    setActiveEditor(editor);
+    return () => clearActiveEditor(editor);
+  }, [active, editor]);
 
   // backlinks are computed from the other documents, so they only change when
   // this document is (re)opened or the workspace around it changes
   useEffect(() => {
-    if (loaded?.docId !== docId) return;
+    if (!active || loaded?.docId !== docId) return;
     let alive = true;
     const timer = window.setTimeout(() => {
       void api
@@ -339,7 +347,7 @@ export default function DocView({ docId }: { docId: string }) {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [docId, loaded?.docId, revision]);
+  }, [active, docId, loaded?.docId, revision]);
 
   const onTitleChange = (value: string) => {
     setTitle(value);
@@ -408,7 +416,7 @@ export default function DocView({ docId }: { docId: string }) {
   return (
     <div className="flex h-full min-w-0 flex-1">
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {findOpen && (
+        {active && findOpen && (
           <FindBar
             key={findSeed ?? "manual"}
             editor={editor}
@@ -425,7 +433,7 @@ export default function DocView({ docId }: { docId: string }) {
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 top-0 z-30 flex h-[42px] min-w-0 items-center gap-3 bg-background px-5",
-            findOpen && "pr-[340px]",
+            active && findOpen && "pr-[340px]",
           )}
         >
           <nav
@@ -617,12 +625,11 @@ export default function DocView({ docId }: { docId: string }) {
                   onChange={(json) => schedule(json)}
                   onEditorReady={(ed) => {
                     editorRef.current = ed;
-                    setActiveEditor(ed);
                     setEditor(ed);
                   }}
                   onError={(msg) => setError(msg)}
                   onOutline={setOutline}
-                  outlineEnabled={outlineVisible}
+                  outlineEnabled={active && outlineVisible}
                 />
               ) : (
                 <div className="space-y-2.5 pt-2">
@@ -670,7 +677,7 @@ export default function DocView({ docId }: { docId: string }) {
 
       </div>
 
-      {outlineVisible && (
+      {active && outlineVisible && (
         <DocOutline
           items={outline}
           editor={editor}
@@ -679,7 +686,7 @@ export default function DocView({ docId }: { docId: string }) {
         />
       )}
 
-      {features.history && (
+      {active && features.history && (
         <VersionHistoryDialog
           docId={docId}
           onRestored={() => {
@@ -689,7 +696,7 @@ export default function DocView({ docId }: { docId: string }) {
             // editor from being handed the pre-restore body
             saveQueue.cancel(docKey);
             setOutline([]);
-            setActiveEditor(null);
+            clearActiveEditor(editorRef.current);
             setEditor(null);
             setLoaded(null);
             setBanner(null);

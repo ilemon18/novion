@@ -17,6 +17,7 @@
 | **New-node targets** | `src/lib/tree-targets.ts` (system groups / trash / archive never host new nodes) |
 | **In-app updates** | `src-tauri/src/update.rs` (GitHub Releases check/download/install), `src/store/update.ts` (state machine), `src/lib/update-view.ts` (one status → label/icon/tone mapping, shared by both buttons), `src/components/editor/UpdateButton.tsx` |
 | **Editor UI** | `src/components/editor/DocView.tsx`, `DocEditor.tsx`, `DocTitle.tsx` |
+| **Document tabs** | `src/components/editor/tabs/` (`DocTabHost`, `TabBar`, `TabItem`, `TabContextMenu`), `src/store/tabs.ts`, `src/lib/tabs-state.ts`, `src/lib/tab-actions.ts` |
 | **Slash menu** | `src/components/editor/SlashMenu.tsx`, `extensions/slash-command.ts` |
 | **Block types** | `src/components/editor/slash-items.ts` (23 types) |
 | **Inline formatting** | `src/components/editor/EditorBubbleMenu.tsx` (portal + placement), `bubble/` — `body.tsx` (composition), `parts.tsx` (ToolButton/Panel/Sep), `blocks.tsx`, `colors.tsx`, `link.tsx`, `table.tsx`, `signature.ts` (re-render fingerprint) |
@@ -256,4 +257,4 @@ replaced by a release bundle. The UI has exactly these states and one button eac
 
 ---
 
-**Last updated**: 2026-11-27
+**Last updated**: 2026-11-30

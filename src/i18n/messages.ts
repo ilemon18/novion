@@ -746,4 +746,23 @@ export const MESSAGES: Record<string, MessageRow> = {
   "Not sharing": ["未共享", "未共用", "共有していません", "Sin compartir"],
   "Local workspace": ["本地工作区", "本機工作區", "ローカルワークスペース", "Espacio local"],
   "Connected": ["已连接", "已連線", "接続中", "Conectado"],
+
+  // ------------------------------------------------------------------- tabs
+  "Tabs": ["标签页", "分頁", "タブ", "Pestañas"],
+  "Open several documents in tabs. Off by default; only the active few editors stay in memory.": [
+    "在标签页中打开多个文档。默认关闭；仅最近使用的少量编辑器会保留在内存中。",
+    "在分頁中開啟多份文件。預設關閉；僅最近使用的少量編輯器會保留在記憶體中。",
+    "複数のドキュメントをタブで開きます。既定ではオフで、最近使用した少数のエディターだけをメモリに保持します。",
+    "Abre varios documentos en pestañas. Desactivado de forma predeterminada; solo los editores usados recientemente permanecen en memoria.",
+  ],
+  "Document tabs": ["文档标签页", "文件分頁", "ドキュメントタブ", "Pestañas de documentos"],
+  "Tab actions": ["标签页操作", "分頁操作", "タブの操作", "Acciones de pestaña"],
+  "Close tab": ["关闭标签页", "關閉分頁", "タブを閉じる", "Cerrar pestaña"],
+  "Close other tabs": ["关闭其他标签页", "關閉其他分頁", "他のタブを閉じる", "Cerrar otras pestañas"],
+  "Close tabs to the right": ["关闭右侧标签页", "關閉右側分頁", "右側のタブを閉じる", "Cerrar pestañas a la derecha"],
+  "Close all tabs": ["关闭全部标签页", "關閉全部分頁", "すべてのタブを閉じる", "Cerrar todas las pestañas"],
+  "Pin tab": ["固定标签页", "固定分頁", "タブを固定", "Fijar pestaña"],
+  "Unpin tab": ["取消固定标签页", "取消固定分頁", "タブの固定を解除", "Quitar fijado de la pestaña"],
+  "Next tab": ["下一个标签页", "下一個分頁", "次のタブ", "Pestaña siguiente"],
+  "Previous tab": ["上一个标签页", "上一個分頁", "前のタブ", "Pestaña anterior"],
 };

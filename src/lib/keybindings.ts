@@ -2,6 +2,7 @@ import { useUi } from "@/store/ui";
 import { useWorkspace } from "@/store/workspace";
 import { parentForNewNode } from "@/lib/tree-targets";
 import { formatShortcut, isMac } from "@/lib/platform";
+import { canCycleTabs, cycleTab } from "@/lib/tab-actions";
 
 /**
  * One table for every application shortcut.
@@ -25,6 +26,8 @@ export interface KeyBinding {
   available?: () => boolean;
   /** when set, the binding only fires on that platform */
   platform?: "mac" | "windows";
+  /** Control only: never treat ⌘/Cmd as the same modifier (e.g. Ctrl+Tab). */
+  ctrlOnly?: boolean;
   run: () => void;
 }
 
@@ -119,6 +122,23 @@ export const KEYBINDINGS: KeyBinding[] = [
     key: ",",
     run: () => useUi.getState().setSettingsOpen(true),
   },
+  {
+    id: "tabs.next",
+    shortcut: "Ctrl+Tab",
+    key: "tab",
+    ctrlOnly: true,
+    available: canCycleTabs,
+    run: () => cycleTab(1),
+  },
+  {
+    id: "tabs.previous",
+    shortcut: "Ctrl+Shift+Tab",
+    key: "tab",
+    shift: true,
+    ctrlOnly: true,
+    available: canCycleTabs,
+    run: () => cycleTab(-1),
+  },
 
   // ------------------------------------------------------------ 文档
   {
@@ -176,6 +196,7 @@ export function matchBinding(event: KeyboardEvent): KeyBinding | undefined {
   return KEYBINDINGS.find(
     (binding) =>
       platformFits(binding) &&
+      (!binding.ctrlOnly || (event.ctrlKey && !event.metaKey)) &&
       binding.key === key &&
       !!binding.shift === event.shiftKey,
   );

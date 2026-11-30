@@ -24,6 +24,7 @@ import { t, useT } from "@/i18n";
 
 // the editor (tiptap) is a separate chunk; the shell paints first
 const DocView = lazy(() => import("@/components/editor/DocView"));
+const DocTabHost = lazy(() => import("@/components/editor/tabs/DocTabHost"));
 // the command palette and its icon set only load the first time ⌘⇧P is used
 const CommandPalette = lazy(() =>
   import("@/components/CommandPalette").then((module) => ({ default: module.CommandPalette })),
@@ -43,6 +44,7 @@ export default function App() {
   const createDoc = useWorkspace((s) => s.createDoc);
   const theme = useUi((s) => s.theme);
   const historyEnabled = useUi((s) => s.features.history);
+  const tabsEnabled = useUi((s) => s.features.tabs);
   const notice = useUi((s) => s.notice);
   const dismissNotice = useUi((s) => s.dismissNotice);
   const commandOpen = useUi((s) => s.commandOpen);
@@ -210,7 +212,7 @@ export default function App() {
               close/zoom controls (invisible, and clicking it closed the window). */}
           {!sidebarOpen && (
             <div
-              className={cn("absolute top-[7px] z-30", isWindows ? "left-2" : "left-[84px]")}
+              className={cn("absolute top-[7px] z-40", isWindows ? "left-2" : "left-[84px]")}
               data-no-window-drag
             >
               <Tooltip>
@@ -235,6 +237,17 @@ export default function App() {
               <Skeleton className="h-4 w-[70%]" />
               <Skeleton className="h-4 w-[55%]" />
             </div>
+          ) : tabsEnabled ? (
+            <Suspense
+              fallback={
+                <div className="mx-auto w-full max-w-[860px] space-y-3 px-8 pt-[42px]">
+                  <Skeleton className="h-8 w-56" />
+                  <Skeleton className="h-4 w-[70%]" />
+                </div>
+              }
+            >
+              <DocTabHost docId={selectedDocId} hasDocs={hasDocs} />
+            </Suspense>
           ) : selectedDocId ? (
             <Suspense
               fallback={

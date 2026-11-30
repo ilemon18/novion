@@ -19,6 +19,8 @@ interface Entry {
   pending: boolean;
   failures: number;
   status: SaveStatus;
+  /** bumped by every schedule(), so unmount cleanup cannot cancel a newer view */
+  generation: number;
 }
 
 const DEBOUNCE_MS = 600;
@@ -41,6 +43,7 @@ function entry(key: string): Entry {
       pending: false,
       failures: 0,
       status: "idle",
+      generation: 0,
     };
     entries.set(key, e);
   }
@@ -99,6 +102,7 @@ export const saveQueue = {
     const e = entry(key);
     e.run = run;
     e.pending = true;
+    e.generation += 1;
     e.failures = 0;
     if (e.retry) {
       clearTimeout(e.retry);
@@ -124,6 +128,33 @@ export const saveQueue = {
   /** Flush every pending document (used before switching the storage root). */
   async flushAll() {
     await Promise.all([...entries.keys()].map((key) => saveQueue.flush(key)));
+  },
+
+  /**
+   * Flush a view that is being unmounted (tab closed / evicted), then drop its
+   * entry only when no newer DocView has scheduled work for the same document.
+   * A quick close → reopen therefore cannot have its save cancelled by the old
+   * instance's cleanup.
+   */
+  async release(key: string) {
+    const e = entries.get(key);
+    if (!e) return;
+    const generation = e.generation;
+    if (e.retry) {
+      clearTimeout(e.retry);
+      e.retry = null;
+    }
+    await drain(key);
+    const current = entries.get(key);
+    if (
+      current === e &&
+      current.generation === generation &&
+      !current.pending &&
+      !current.retry &&
+      !current.inflight
+    ) {
+      entries.delete(key);
+    }
   },
 
   /** Drop pending work for a key (document closed / deleted). */

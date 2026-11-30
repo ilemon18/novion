@@ -1,16 +1,21 @@
 import type { Editor } from "@tiptap/react";
 
 /**
- * The editor instance of the open document.
+ * The editor instance of the focused document.
  *
- * Commands in the palette are plain functions over stores, so they cannot take
- * the editor as a prop the way a component can. One document is open at a
- * time, which makes a single slot the honest shape here.
+ * A tab host can keep a few DocView instances mounted; only the visible one
+ * owns this slot. `clearActiveEditor` is guarded so a hidden tab tearing down
+ * cannot erase the editor of the tab that is currently on screen.
  */
 let active: Editor | null = null;
 
 export function setActiveEditor(editor: Editor | null): void {
   active = editor;
+}
+
+/** Clears the slot only when `editor` is the one currently registered. */
+export function clearActiveEditor(editor?: Editor | null): void {
+  if (!editor || active === editor) active = null;
 }
 
 export function getActiveEditor(): Editor | null {

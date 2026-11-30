@@ -115,16 +115,19 @@ function readDocFont(): DocFontId {
  * Optional features a user can switch off to cut resident work (outline tree,
  * version-history snapshots, the formatting bubble, KaTeX / image controls).
  *
- * Every default is `true`, so a profile without the key behaves exactly as
- * before. The *schemas* of toc / math / image stay registered even when a flag
- * is off — dropping a node type would make TipTap discard those nodes on the
- * next save.
+ * A profile without a key gets the default. The *schemas* of toc / math /
+ * image stay registered even when a flag is off — dropping a node type would
+ * make TipTap discard those nodes on the next save.
+ *
+ * `tabs` is deliberately off by default: it changes the main view and keeps a
+ * small pool of editors warm, so users opt into it from Settings → General.
  */
 export interface FeatureFlags {
   outline: boolean;
   history: boolean;
   bubbleMenu: boolean;
   richBlocks: boolean;
+  tabs: boolean;
 }
 
 export const FEATURE_DEFAULTS: FeatureFlags = {
@@ -132,6 +135,7 @@ export const FEATURE_DEFAULTS: FeatureFlags = {
   history: true,
   bubbleMenu: true,
   richBlocks: true,
+  tabs: false,
 };
 
 function readFeatures(): FeatureFlags {
@@ -324,7 +328,12 @@ export const useUi = create<UiState>((set, get) => ({
   setFeature: (key, value) => {
     const features = { ...get().features, [key]: value };
     localStorage.setItem(FEATURES_KEY, JSON.stringify(features));
-    set((state) => ({ features, featuresRev: state.featuresRev + 1 }));
+    // Tabs change the shell, not TipTap's extension list. Bumping featuresRev
+    // would needlessly tear down every warm editor as the user flips the switch.
+    set((state) => ({
+      features,
+      featuresRev: key === "tabs" ? state.featuresRev : state.featuresRev + 1,
+    }));
   },
 
   setFontSize: (px) => {
