@@ -8,10 +8,11 @@
 # build, so the About panel and the installer agree with the release name.
 #
 # Signing is OPTIONAL — the default path produces unsigned artifacts.
-# tauri-cli reads the APPLE_* variables itself (it imports the .p12 into a
-# temporary keychain and skips notarization when the credential trio is
-# missing). Windows has no such env hook, so the .pfx is imported here and its
-# thumbprint is passed through `--config`.
+# tauri-cli imports the .p12 into a temporary keychain and signs/notarizes the
+# .app (skipped when the credential trio is missing). The DMG is created by
+# `scripts/make-dmg.sh` and, when the credential trio is set, notarized and
+# stapled by its own step. Windows has no such env hook, so the .pfx is
+# imported here and its thumbprint is passed through `--config`.
 #
 #   APPLE_CERTIFICATE              base64 of the Developer ID Application .p12
 #   APPLE_CERTIFICATE_PASSWORD     .p12 password
@@ -86,7 +87,11 @@ jobs:
             # bundle is unchanged.
             os: macos-15-intel
             target: universal-apple-darwin
-            bundles: dmg
+            # `app` only — the DMG is created by `scripts/make-dmg.sh` below.
+            # tauri's dmg bundler attaches a writable image and must detach it;
+            # on this runner Spotlight keeps that volume busy and hdiutil fails
+            # with `couldn't eject "disk2" - Resource busy` (exit 16).
+            bundles: app
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             asset_prefix: novion-macos
             bundle_dir: dmg
@@ -303,8 +308,46 @@ jobs:
           echo "pnpm tauri build ${args[*]}"
           pnpm tauri build "${args[@]}"
 
+      # tauri's dmg bundler (--bundles dmg) is deliberately not used: its
+      # vendored create-dmg mounts a writable image and detaches it in a retry
+      # loop, which the macOS runner fails with "Resource busy" after ~14s.
+      # make-dmg.sh produces the same layout (Novion.app + /Applications link at
+      # the volume root) in one hdiutil call. Nothing is lost visually: CI gets
+      # no Finder styling from tauri either (it passes --skip-jenkins when CI is
+      # set).
+      - name: Create DMG (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          base="src-tauri/target/${{ matrix.target }}/release/bundle"
+          out="$base/dmg/Novion_${VERSION}_universal.dmg"
+          bash scripts/make-dmg.sh --app "$base/macos/Novion.app" --out "$out" --volname Novion
+          ls -lh "$out"
+
+      # The .app is signed/notarized/stapled by tauri-cli ("Prepare Apple
+      # signing" feeds it APPLE_* through $GITHUB_ENV). Gatekeeper also wants
+      # the DMG notarized, so submit the image and staple its own ticket.
+      # Skipped for unsigned builds, exactly like before.
+      - name: Notarize DMG (macOS)
+        if: runner.os == 'macOS' && steps.signing.outputs.notarize == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          out="src-tauri/target/${{ matrix.target }}/release/bundle/dmg/Novion_${VERSION}_universal.dmg"
+          xcrun notarytool submit "$out" \
+            --apple-id "${APPLE_ID:?}" --password "${APPLE_PASSWORD:?}" \
+            --team-id "${APPLE_TEAM_ID:?}" --wait
+          xcrun stapler staple "$out"
+          xcrun stapler validate "$out"
+
       # Expected files:
       #   macOS  : src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+      #            (written by scripts/make-dmg.sh)
       #   Windows: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
       # The glob (with an exact-count assertion) survives a filename template
       # change in a future tauri-cli; a hardcoded name would not.
