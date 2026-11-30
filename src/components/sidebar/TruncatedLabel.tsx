@@ -42,12 +42,15 @@ interface Props {
   className?: string;
   /** suppress the tooltip (e.g. while a row is being dragged) */
   disabled?: boolean;
+  /** show the tooltip even when the text fits (used by document tabs) */
+  showWhenUnclipped?: boolean;
   side?: "top" | "right" | "bottom" | "left";
 }
 
 /**
  * A single-line label that ellipsises, and shows the full text in a tooltip
- * *only when it is actually clipped*.
+ * *only when it is actually clipped* — unless `showWhenUnclipped` is set, in
+ * which case the full text is offered on every hover (document tabs).
  *
  * Measuring happens whenever the label's box changes: the sidebar virtualises
  * rows and resizes with the window, so "is it truncated" has to be re-answered
@@ -58,6 +61,7 @@ export function TruncatedLabel({
   fallback,
   className,
   disabled,
+  showWhenUnclipped = false,
   side = "right",
 }: Props) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -78,7 +82,7 @@ export function TruncatedLabel({
   // `open` stays controlled at all times so the Tooltip never flips between
   // controlled and uncontrolled mode (that remounts the trigger and drops the
   // observer subscription).
-  const canShow = clipped && !disabled;
+  const canShow = !!text && !disabled && (clipped || showWhenUnclipped);
 
   return (
     <Tooltip open={canShow && open} onOpenChange={(next) => setOpen(canShow && next)}>

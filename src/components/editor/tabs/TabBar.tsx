@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { useWorkspace } from "@/store/workspace";
 import { useTabs } from "@/store/tabs";
 import { useUi } from "@/store/ui";
@@ -9,12 +9,23 @@ import { cn } from "@/lib/utils";
 import { TabContextMenu, type TabMenuRequest } from "./TabContextMenu";
 import { TabItem } from "./TabItem";
 
+/** Which side of a tab the dragged one would land on. */
+interface DropTarget {
+  id: string;
+  after: boolean;
+}
+
 export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | null }) {
   const t = useT();
   const pinned = useTabs((s) => s.pinned);
   const sidebarOpen = useUi((s) => s.sidebarOpen);
   const select = useWorkspace((s) => s.select);
   const [menu, setMenu] = useState<TabMenuRequest | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  // After a drag, WKWebView can still deliver the trailing click; swallow it so
+  // the drop does not also switch documents.
+  const skipSelect = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const order = ids.join("\u0000");
   const openMenu = useCallback((tabId: string, x: number, y: number) => {
@@ -27,6 +38,63 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
     const el = scrollRef.current?.querySelector<HTMLElement>('[data-active-tab="true"]');
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeId, order]);
+
+  const shouldSkipSelect = useCallback((id: string) => {
+    if (skipSelect.current !== id) return false;
+    skipSelect.current = null;
+    return true;
+  }, []);
+
+  const onDragStart = useCallback((id: string) => {
+    skipSelect.current = null;
+    setDraggingId(id);
+    setDropTarget(null);
+    setMenu(null);
+    document.body.style.cursor = "grabbing";
+  }, []);
+
+  const onDragOver = useCallback(
+    (id: string, event: DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = "move";
+      if (!draggingId || draggingId === id) {
+        setDropTarget((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      const after = event.clientX > rect.left + rect.width / 2;
+      setDropTarget((prev) =>
+        prev && prev.id === id && prev.after === after ? prev : { id, after },
+      );
+    },
+    [draggingId],
+  );
+
+  const onDragLeave = useCallback((id: string, event: DragEvent<HTMLElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setDropTarget((prev) => (prev?.id === id ? null : prev));
+  }, []);
+
+  const onDragEnd = useCallback((id: string) => {
+    if (draggingId === id) skipSelect.current = id;
+    setDraggingId(null);
+    setDropTarget(null);
+    document.body.style.cursor = "";
+  }, [draggingId]);
+
+  const onDrop = useCallback(() => {
+    const moving = draggingId;
+    const target = dropTarget;
+    setDropTarget(null);
+    if (!moving || !target) return;
+    const { ids: current, move } = useTabs.getState();
+    const targetIndex = current.indexOf(target.id);
+    if (targetIndex < 0) return;
+    move(moving, targetIndex + (target.after ? 1 : 0));
+    // `moveTab` takes the slot in the current array; the drop indicator sits
+    // exactly there, so no extra ±1 is needed.
+  }, [draggingId, dropTarget]);
 
   // The collapsed rail leaves the macOS traffic lights plus the expand button
   // in this top strip; tabs start after both.
@@ -59,9 +127,18 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
             id={id}
             active={id === activeId}
             pinned={pinned.includes(id)}
+            dragging={draggingId === id}
+            dropBefore={dropTarget?.id === id && !dropTarget.after}
+            dropAfter={dropTarget?.id === id && dropTarget.after}
             onSelect={select}
             onClose={closeTab}
             onContextMenu={openMenu}
+            shouldSkipSelect={shouldSkipSelect}
+            onDragStart={onDragStart}
+            onDragOver={onDragOver}
+            onDragLeave={onDragLeave}
+            onDragEnd={onDragEnd}
+            onDrop={onDrop}
           />
         ))}
       </div>

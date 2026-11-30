@@ -1,4 +1,4 @@
-import { memo, type MouseEvent } from "react";
+import { memo, type DragEvent, type MouseEvent } from "react";
 import { FileText, Pin, X } from "lucide-react";
 import { useWorkspace } from "@/store/workspace";
 import { useT } from "@/i18n";
@@ -9,12 +9,38 @@ interface Props {
   id: string;
   active: boolean;
   pinned: boolean;
+  dragging: boolean;
+  dropBefore: boolean;
+  dropAfter: boolean;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onContextMenu: (id: string, x: number, y: number) => void;
+  /** Returns true once after a drag, when the trailing click must be ignored. */
+  shouldSkipSelect: (id: string) => boolean;
+  onDragStart: (id: string) => void;
+  onDragOver: (id: string, event: DragEvent<HTMLElement>) => void;
+  onDragLeave: (id: string, event: DragEvent<HTMLElement>) => void;
+  onDragEnd: (id: string) => void;
+  onDrop: () => void;
 }
 
-function TabItemImpl({ id, active, pinned, onSelect, onClose, onContextMenu }: Props) {
+function TabItemImpl({
+  id,
+  active,
+  pinned,
+  dragging,
+  dropBefore,
+  dropAfter,
+  onSelect,
+  onClose,
+  onContextMenu,
+  shouldSkipSelect,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDragEnd,
+  onDrop,
+}: Props) {
   const t = useT();
   // A tab only re-renders when its own node object changes (rename / move) or
   // when it becomes active; editor typing never touches this component.
@@ -33,10 +59,15 @@ function TabItemImpl({ id, active, pinned, onSelect, onClose, onContextMenu }: P
       role="tab"
       aria-selected={active}
       aria-controls={`doc-panel-${id}`}
+      aria-grabbed={dragging || undefined}
       data-active-tab={active ? "true" : undefined}
       data-no-window-drag
       tabIndex={active ? 0 : -1}
-      onClick={() => onSelect(id)}
+      draggable
+      onClick={() => {
+        if (shouldSkipSelect(id)) return;
+        onSelect(id);
+      }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
@@ -52,14 +83,42 @@ function TabItemImpl({ id, active, pinned, onSelect, onClose, onContextMenu }: P
           onClose(id);
         }
       }}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", id);
+        onDragStart(id);
+      }}
+      onDragOver={(event) => onDragOver(id, event)}
+      onDragLeave={(event) => onDragLeave(id, event)}
+      onDrop={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onDrop();
+      }}
+      onDragEnd={() => onDragEnd(id)}
       className={cn(
-        "group relative flex h-8 min-w-[124px] max-w-[200px] flex-none cursor-default select-none items-center gap-1.5 rounded-md border px-2 text-[12.5px] outline-none transition-colors",
+        "group relative flex h-8 min-w-[124px] max-w-[200px] flex-none cursor-grab select-none items-center gap-1.5 rounded-md border px-2 text-[12.5px] outline-none transition-[color,background-color,border-color,opacity] duration-100 active:cursor-grabbing",
         active
           ? "border-border bg-background text-foreground shadow-sm"
           : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
         "focus-visible:ring-2 focus-visible:ring-ring/35",
+        dragging && "opacity-50",
       )}
     >
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-1 -left-px w-0.5 rounded-full bg-brand transition-opacity duration-100",
+          dropBefore ? "opacity-100" : "opacity-0",
+        )}
+      />
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-1 -right-px w-0.5 rounded-full bg-brand transition-opacity duration-100",
+          dropAfter ? "opacity-100" : "opacity-0",
+        )}
+      />
       {pinned ? (
         <Pin className="size-3.5 shrink-0 rotate-45 text-brand" strokeWidth={2} />
       ) : (
@@ -70,20 +129,28 @@ function TabItemImpl({ id, active, pinned, onSelect, onClose, onContextMenu }: P
         fallback={<span className="text-muted-foreground/70">{t("Untitled")}</span>}
         className="flex-1 text-[12.5px]"
         side="bottom"
+        showWhenUnclipped
+        disabled={dragging}
       />
       {!pinned && (
         <button
           type="button"
+          draggable={false}
           tabIndex={active ? 0 : -1}
           aria-label={t("Close tab")}
           title={t("Close tab")}
+          onDragStart={(event) => {
+            // The tab row is draggable; pressing X must never start a move.
+            event.preventDefault();
+            event.stopPropagation();
+          }}
           onClick={(event) => {
             event.stopPropagation();
             onClose(id);
           }}
           className={cn(
-            "-mr-0.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-opacity hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40",
-            active ? "opacity-70" : "opacity-0 group-hover:opacity-70",
+            "-mr-0.5 flex size-[22px] shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-[color,background-color,opacity] duration-100 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40",
+            active ? "opacity-85" : "opacity-60 group-hover:opacity-100",
           )}
         >
           <X className="size-3.5" />

@@ -47,21 +47,17 @@ function readStringIds(value: unknown, limit = MAX_TABS): string[] {
   return ids;
 }
 
-/** Unique ids in display order, pinned first, pinned subset enforced. */
+/** Unique ids in their stored display order; `pinned` is a subset of `ids`. */
 function normalize(idsValue: unknown, pinnedValue: unknown): TabsMemory {
   const ids = readStringIds(idsValue);
   const present = new Set(ids);
   const pinnedSet = new Set(
     readStringIds(pinnedValue).filter((id) => present.has(id)),
   );
-  const ordered = [
-    ...ids.filter((id) => pinnedSet.has(id)),
-    ...ids.filter((id) => !pinnedSet.has(id)),
-  ];
   return {
     version: TABS_VERSION,
-    ids: ordered,
-    pinned: ordered.filter((id) => pinnedSet.has(id)),
+    ids,
+    pinned: ids.filter((id) => pinnedSet.has(id)),
   };
 }
 
@@ -135,18 +131,28 @@ export function togglePinTab(memory: TabsMemory, id: string): TabsMemory {
   const pinned = memory.pinned.includes(id);
   if (pinned) {
     const remaining = memory.pinned.filter((tabId) => tabId !== id);
-    return normalize(
-      [
-        ...remaining,
-        id,
-        ...memory.ids.filter(
-          (tabId) => tabId !== id && !remaining.includes(tabId),
-        ),
-      ],
-      remaining,
-    );
+    return normalize(memory.ids, remaining);
   }
-  return normalize([...memory.pinned, id, ...memory.ids], [...memory.pinned, id]);
+  return normalize(memory.ids, [...memory.pinned, id]);
+}
+
+/**
+ * Moves `id` to `boundary`, an index in the *current* array before `id` is
+ * removed. That is the slot the drop indicator shows: dragging a tab across
+ * the right half of `b` in `[a, b, c]` passes `2` and lands after `b`, as the
+ * indicator promises. Ids stay in the user's chosen order; pinned only gates
+ * bulk closing.
+ */
+export function moveTab(memory: TabsMemory, id: string, boundary: number): TabsMemory {
+  const from = memory.ids.indexOf(id);
+  if (from < 0) return memory;
+  const b = Math.max(0, Math.min(memory.ids.length, Math.round(boundary)));
+  // Removing the moving tab shifts every later slot one position left.
+  const at = Math.max(0, Math.min(memory.ids.length - 1, b > from ? b - 1 : b));
+  const ids = memory.ids.filter((tabId) => tabId !== id);
+  ids.splice(at, 0, id);
+  const next = normalize(ids, memory.pinned);
+  return sameTabs(next, memory) ? memory : next;
 }
 
 /** Keeps the target and every pinned tab; closes the rest. */

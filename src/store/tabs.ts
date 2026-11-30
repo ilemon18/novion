@@ -5,6 +5,7 @@ import {
   closeOthers,
   closeToRight,
   closeUnpinned,
+  moveTab,
   pruneTabs,
   readTabs,
   removeTab,
@@ -28,6 +29,8 @@ export interface TabsState {
   closeToRight: (id: string) => void;
   closeAll: () => void;
   togglePin: (id: string) => void;
+  /** Moves a tab to an insertion boundary in the current display order. */
+  move: (id: string, toIndex: number) => void;
   /** Drops tabs whose documents no longer exist. */
   prune: (valid: ReadonlySet<string>) => void;
 }
@@ -94,6 +97,12 @@ export const useTabs = create<TabsState>((set, get) => {
       const state = get();
       if (!state.rootPath) return;
       commit(togglePinTab(memoryOf(state), id));
+    },
+
+    move: (id, toIndex) => {
+      const state = get();
+      if (!state.rootPath) return;
+      commit(moveTab(memoryOf(state), id, toIndex));
     },
 
     prune: (valid) => {

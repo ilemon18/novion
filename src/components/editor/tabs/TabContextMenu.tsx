@@ -1,4 +1,4 @@
-import { ArrowRight, Pin, PinOff, X } from "lucide-react";
+import { ArrowRight, Layers2, Pin, PinOff, SquareX, X } from "lucide-react";
 import { FloatMenu, FloatMenuItem, FloatMenuSeparator } from "@/components/ui/float-menu";
 import {
   closeAllTabs,
@@ -59,7 +59,7 @@ export function TabContextMenu({
       {hasCloseableOthers && (
         <>
           <FloatMenuSeparator />
-          <FloatMenuItem icon={X} onSelect={run(() => closeOtherTabs(id))}>
+          <FloatMenuItem icon={Layers2} onSelect={run(() => closeOtherTabs(id))}>
             {t("Close other tabs")}
           </FloatMenuItem>
         </>
@@ -72,7 +72,7 @@ export function TabContextMenu({
       {hasCloseable && (
         <>
           <FloatMenuSeparator />
-          <FloatMenuItem icon={X} onSelect={run(closeAllTabs)}>
+          <FloatMenuItem icon={SquareX} onSelect={run(closeAllTabs)}>
             {t("Close all tabs")}
           </FloatMenuItem>
         </>
