@@ -206,11 +206,11 @@ export const MESSAGES: Record<string, MessageRow> = {
   "Light": ["浅色", "淺色", "ライト", "Claro"],
   "Dark": ["暗色", "深色", "ダーク", "Oscuro"],
   "System": ["自动", "自動", "システム", "Sistema"],
-  "Novion uses a single white palette with vivid violet highlights. Dark mode follows the system when set to System.": [
-    "Novion 使用单一白色主题，高亮采用鲜艳的紫色系；选择“跟随系统”时会自动切换深色模式。",
-    "Novion 使用單一白色主題，高亮採用鮮豔的紫色系；選擇「跟隨系統」時會自動切換深色模式。",
-    "Novion は白を基調にした単一テーマに鮮やかな紫のハイライトを使用します。「システム」を選ぶとダークモードが自動で切り替わります。",
-    "Novion usa una única paleta blanca con resaltados violeta vivos. El modo oscuro sigue al sistema cuando se selecciona Sistema.",
+  "Novion uses a single white palette with muted ink-blue highlights. Dark mode follows the system when set to System.": [
+    "Novion 使用单一白色主题，高亮采用低调的墨蓝色；选择“跟随系统”时会自动切换深色模式。",
+    "Novion 使用單一白色主題，高亮採用低調的墨藍色；選擇「跟隨系統」時會自動切換深色模式。",
+    "Novion は白を基調にした単一テーマに落ち着いたインクブルーのハイライトを使用します。「システム」を選ぶとダークモードが自動で切り替わります。",
+    "Novion usa una única paleta blanca con resaltados azul tinta discretos. El modo oscuro sigue al sistema cuando se selecciona Sistema.",
   ],
   "App font": ["全局字体", "全域字體", "アプリのフォント", "Fuente de la aplicación"],
   "Breadcrumb": ["面包屑", "麵包屑", "パンくずリスト", "Ruta de navegación"],

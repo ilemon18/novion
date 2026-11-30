@@ -69,7 +69,7 @@ export function AppearanceSection() {
 
       <p className="mt-2 max-w-[430px] text-[11.5px] leading-relaxed text-muted-foreground">
         {t(
-          "Novion uses a single white palette with vivid violet highlights. Dark mode follows the system when set to System.",
+          "Novion uses a single white palette with muted ink-blue highlights. Dark mode follows the system when set to System.",
         )}
       </p>
 
