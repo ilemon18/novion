@@ -379,6 +379,28 @@
 }
 
 /*
+ * Fully invisible scrollbar: content still scrolls by wheel / trackpad /
+ * keyboard, but no track, thumb, or reserved gutter takes layout space.
+ * Used by the document tab bar, where a 9-12px horizontal scrollbar inside
+ * a 36px strip clips the 32px tabs.
+ */
+.hide-scrollbar {
+  scrollbar-width: none; /* Firefox / Chromium 121+ */
+  -ms-overflow-style: none;
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* Beat the Windows `html[data-platform="windows"] ::-webkit-scrollbar` sizing. */
+html[data-platform="windows"] .hide-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/*
  * Sidebar panes hide their scrollbar until they are actually being used.
  * The gutter is kept (9px, same as every other pane) so the labels never
  * shift sideways; only the thumb goes transparent.

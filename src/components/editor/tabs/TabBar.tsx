@@ -39,6 +39,24 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeId, order]);
 
+  // The scrollbar is hidden, so a plain mouse wheel (vertical delta) over the
+  // strip should still reach the tabs. React's root wheel listener is passive,
+  // hence the native non-passive listener.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return; // leave pinch-zoom alone
+      if (el.scrollWidth <= el.clientWidth) return; // nothing to scroll
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return; // horizontal gesture: native
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientWidth : 1;
+      el.scrollLeft += event.deltaY * unit;
+      event.preventDefault();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
   const shouldSkipSelect = useCallback((id: string) => {
     if (skipSelect.current !== id) return false;
     skipSelect.current = null;
@@ -119,7 +137,7 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
         role="tablist"
         aria-label={t("Document tabs")}
         data-no-window-drag
-        className="scroller scroll-pane auto-hide-scrollbar pointer-events-auto flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1"
+        className="hide-scrollbar pointer-events-auto flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain pr-1"
       >
         {ids.map((id) => (
           <TabItem
