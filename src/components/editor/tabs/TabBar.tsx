@@ -3,6 +3,7 @@ import { useWorkspace } from "@/store/workspace";
 import { useTabs } from "@/store/tabs";
 import { useUi } from "@/store/ui";
 import { closeTab } from "@/lib/tab-actions";
+import { parentForNewNode } from "@/lib/tree-targets";
 import { useT } from "@/i18n";
 import { isWindows } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -20,6 +21,7 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
   const pinned = useTabs((s) => s.pinned);
   const sidebarOpen = useUi((s) => s.sidebarOpen);
   const select = useWorkspace((s) => s.select);
+  const createDoc = useWorkspace((s) => s.createDoc);
   const [menu, setMenu] = useState<TabMenuRequest | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
@@ -114,6 +116,26 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
     // exactly there, so no extra ±1 is needed.
   }, [draggingId, dropTarget]);
 
+  // Double-clicking the strip beside the tabs creates a blank document in the
+  // active document's folder and inserts its tab immediately after the active
+  // one. Without an active document both fall back to root / append.
+  const lastCreate = useRef(0);
+  const onBlankDoubleClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest('[role="tab"]')) return;
+      const now = Date.now();
+      if (now - lastCreate.current < 400) return;
+      lastCreate.current = now;
+      event.preventDefault();
+
+      const { nodes } = useWorkspace.getState();
+      const anchor = activeId && nodes[activeId]?.kind === "doc" ? activeId : null;
+      void createDoc(parentForNewNode(nodes, anchor), anchor);
+    },
+    [activeId, createDoc],
+  );
+
   // The collapsed rail leaves the macOS traffic lights plus the expand button
   // in this top strip; tabs start after both.
   const leading = isWindows
@@ -137,6 +159,7 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
         role="tablist"
         aria-label={t("Document tabs")}
         data-no-window-drag
+        onDoubleClick={onBlankDoubleClick}
         className="hide-scrollbar pointer-events-auto flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain pr-1"
       >
         {ids.map((id) => (

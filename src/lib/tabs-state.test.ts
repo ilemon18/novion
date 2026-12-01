@@ -58,6 +58,23 @@ describe("tabs memory", () => {
     expect(addTab(once, "d_2")).toBe(once);
   });
 
+  it("inserts a tab after an existing anchor", () => {
+    expect(addTab(memory(["a", "b", "c"]), "n", "b")).toEqual(
+      memory(["a", "b", "n", "c"]),
+    );
+  });
+
+  it("appends when the tab anchor is missing", () => {
+    expect(addTab(memory(["a", "b", "c"]), "n", "missing")).toEqual(
+      memory(["a", "b", "c", "n"]),
+    );
+  });
+
+  it("does not reorder an existing tab for an anchor request", () => {
+    const base = memory(["a", "b", "c"]);
+    expect(addTab(base, "b", "c")).toBe(base);
+  });
+
   it("pins and unpins in place without losing the tab", () => {
     const pinned = togglePinTab(memory(["d_1", "d_2", "d_3"]), "d_2");
     expect(pinned).toEqual(memory(["d_1", "d_2", "d_3"], ["d_2"]));

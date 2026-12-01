@@ -103,10 +103,16 @@ export function writeTabs(
   }
 }
 
-export function addTab(memory: TabsMemory, id: string): TabsMemory {
+export function addTab(
+  memory: TabsMemory,
+  id: string,
+  afterId: string | null = null,
+): TabsMemory {
   const clean = id.trim();
   if (!clean || memory.ids.includes(clean)) return memory;
-  const ids = [...memory.ids, clean];
+  const ids = [...memory.ids];
+  const anchor = afterId ? ids.indexOf(afterId) : -1;
+  ids.splice(anchor >= 0 ? anchor + 1 : ids.length, 0, clean);
   if (ids.length > MAX_TABS) {
     // At the defensive ceiling, drop the oldest unpinned tab rather than the
     // document the user just opened.

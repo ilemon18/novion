@@ -453,6 +453,7 @@ export const COMMANDS: Command[] = [
   {
     id: "tabs.close",
     title: "Close tab",
+    hint: "⌘W",
     keywords: ["close", "tab", "关闭", "标签页"],
     group: "view",
     icon: X,

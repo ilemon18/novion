@@ -22,8 +22,8 @@ export interface TabsState {
   pinned: string[];
   /** Loads (or switches to) the tab list for `rootPath`. */
   load: (rootPath: string) => void;
-  /** Adds a tab if it is not already open. */
-  open: (id: string) => void;
+  /** Adds a tab if it is not already open, optionally after an anchor tab. */
+  open: (id: string, afterId?: string | null) => void;
   close: (id: string) => void;
   closeOthers: (id: string) => void;
   closeToRight: (id: string) => void;
@@ -63,10 +63,10 @@ export const useTabs = create<TabsState>((set, get) => {
       set({ rootPath, ids: memory.ids, pinned: memory.pinned });
     },
 
-    open: (id) => {
+    open: (id, afterId) => {
       const state = get();
       if (!state.rootPath) return;
-      commit(addTab(memoryOf(state), id));
+      commit(addTab(memoryOf(state), id, afterId));
     },
 
     close: (id) => {

@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { CheckCircle2, Info, PanelLeft, TriangleAlert, X } from "lucide-react";
 import { Sidebar } from "@/components/sidebar/Sidebar";
@@ -19,6 +20,7 @@ import { applyTheme, useUi } from "@/store/ui";
 import { installLongPressWindowDrag } from "@/lib/window-drag";
 import { formatShortcut, isWindows } from "@/lib/platform";
 import { isTypingTarget, matchBinding } from "@/lib/keybindings";
+import { closeActiveTab } from "@/lib/tab-actions";
 import { api } from "@/lib/tauri";
 import { t, useT } from "@/i18n";
 
@@ -110,6 +112,26 @@ export default function App() {
   // zero IPC / state churn during its entrance animation
   useEffect(() => {
     void useStorage.getState().load();
+  }, []);
+
+  // macOS Cmd+W is owned by the native menu because NSMenu handles key
+  // equivalents before the webview. The menu emits this event instead of
+  // closing the window, and this listener reuses the palette's close action.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen("novion:close-tab", () => closeActiveTab())
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {
+        // A plain browser preview has no Tauri event bridge.
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   // every application shortcut comes from one registry (see lib/keybindings.ts)

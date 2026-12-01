@@ -9,6 +9,8 @@ mod history;
 mod import;
 mod markdown;
 mod mcp;
+#[cfg(target_os = "macos")]
+mod menu;
 mod models;
 mod notion;
 mod notion_blocks;
@@ -27,7 +29,7 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // `opener` replaces the old `open` shell calls (macOS-only) and
         // `dialog` replaces the AppleScript folder picker, so links, reveal and
         // import all work on Windows too.
@@ -110,7 +112,14 @@ pub fn run() {
             update::update_download,
             update::update_install,
             update::update_startup_report,
-        ])
+        ]);
+
+    // The native macOS menu owns Cmd+W: File > Close Tab emits an event that
+    // the frontend routes through the same closeActiveTab action as the palette.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build).on_menu_event(menu::handle);
+
+    builder
         .setup(|app| {
             // the storage choice must be readable before the first command runs
             let cfg = config::load(app.handle());

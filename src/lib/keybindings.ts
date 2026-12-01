@@ -2,7 +2,7 @@ import { useUi } from "@/store/ui";
 import { useWorkspace } from "@/store/workspace";
 import { parentForNewNode } from "@/lib/tree-targets";
 import { formatShortcut, isMac } from "@/lib/platform";
-import { canCycleTabs, cycleTab } from "@/lib/tab-actions";
+import { activeTabId, canCycleTabs, closeActiveTab, cycleTab } from "@/lib/tab-actions";
 
 /**
  * One table for every application shortcut.
@@ -138,6 +138,16 @@ export const KEYBINDINGS: KeyBinding[] = [
     ctrlOnly: true,
     available: canCycleTabs,
     run: () => cycleTab(-1),
+  },
+  {
+    // macOS owns Cmd+W through the native menu; this covers Windows without
+    // giving macOS two listeners that could close two tabs from one keypress.
+    id: "tabs.close",
+    shortcut: "⌘W",
+    key: "w",
+    platform: "windows",
+    available: () => activeTabId() !== null,
+    run: closeActiveTab,
   },
 
   // ------------------------------------------------------------ 文档

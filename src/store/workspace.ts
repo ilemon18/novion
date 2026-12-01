@@ -67,7 +67,7 @@ export interface WorkspaceState {
   /** Records the sidebar tree offset and the doc/section parts of the scene. */
   rememberTreeScroll: (top: number) => void;
   rememberSection: (key: keyof SessionMemory["sections"], open: boolean) => void;
-  createDoc: (parentId: string | null) => Promise<string | null>;
+  createDoc: (parentId: string | null, tabAfterId?: string | null) => Promise<string | null>;
   createFolder: (parentId: string | null) => Promise<void>;
   rename: (id: string, name: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
@@ -244,9 +244,13 @@ function revealForRename(id: string) {
  * intentionally unaware of the workspace tree, so this one-way call keeps the
  * dependency graph acyclic.
  */
-function rememberTab(id: string | null, nodes: Record<string, TreeNode>) {
+function rememberTab(
+  id: string | null,
+  nodes: Record<string, TreeNode>,
+  afterId: string | null = null,
+) {
   if (!id || !useUi.getState().features.tabs) return;
-  if (nodes[id]?.kind === "doc") useTabs.getState().open(id);
+  if (nodes[id]?.kind === "doc") useTabs.getState().open(id, afterId);
 }
 
 /** Hydrates the tab list for a freshly loaded workspace root. */
@@ -412,7 +416,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     set({ memory: { ...memory, sections: { ...memory.sections, [key]: open } } });
   },
 
-  createDoc: async (parentId) => {
+  createDoc: async (parentId, tabAfterId = null) => {
     if (createInFlight) return null;
     createInFlight = true;
     const before = workspaceOf(get());
@@ -425,7 +429,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       get().apply(res.workspace);
       if (target) set((s) => ({ expanded: { ...s.expanded, [target]: true } }));
       set({ selectedId: res.docId });
-      rememberTab(res.docId, get().nodes);
+      rememberTab(res.docId, get().nodes, tabAfterId);
       revealForRename(res.docId);
       return res.docId;
     } catch (err) {
