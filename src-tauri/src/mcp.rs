@@ -375,6 +375,31 @@ struct ListFoldersArgs {
     parent_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct CreateFolderArgs {
+    name: String,
+    /// Existing folder id; omit to create at the workspace root.
+    #[serde(default)]
+    parent_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RenameFolderArgs {
+    folder_id: String,
+    name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct MoveFolderArgs {
+    folder_id: String,
+    /// Existing folder id; omit to move to the workspace root.
+    #[serde(default)]
+    parent_id: Option<String>,
+    /// Zero-based sibling position. Omit to append.
+    #[serde(default)]
+    index: Option<i64>,
+}
+
 #[derive(Clone)]
 struct NovionMcp {
     app: AppHandle<tauri::Wry>,
@@ -392,6 +417,8 @@ struct NoteSummary {
     updated_at: u64,
     revision: u64,
     trashed: bool,
+    archived: bool,
+    pinned: bool,
 }
 
 #[derive(Serialize)]
@@ -431,6 +458,21 @@ async fn load_note_node(app: &AppHandle<tauri::Wry>, id: &str) -> AppResult<Node
         .find(|node| node.id == id && node.kind == NodeKind::Doc)
         .cloned()
         .ok_or_else(|| AppError::not_found("文档不存在"))
+}
+
+async fn load_folder_node(app: &AppHandle<tauri::Wry>, id: &str) -> AppResult<Node> {
+    let root = workspace_root(app)?;
+    let workspace = crate::workspace::load_shared(&Paths::new(root)).await?;
+    workspace
+        .nodes
+        .iter()
+        .find(|node| node.id == id && node.kind == NodeKind::Folder)
+        .cloned()
+        .ok_or_else(|| AppError::not_found("文件夹不存在"))
+}
+
+fn node_archived(node: &Node) -> bool {
+    node.completed_at.is_some()
 }
 
 #[tool_router]
@@ -480,6 +522,8 @@ impl NovionMcp {
                 updated_at: node.updated_at.max(revision),
                 revision,
                 trashed,
+                archived: node_archived(node),
+                pinned: node.pinned_at.is_some(),
             });
         }
         json_result(notes)
@@ -514,6 +558,63 @@ impl NovionMcp {
             })
             .collect();
         json_result(folders)
+    }
+
+    #[tool(description = "Create a folder at the workspace root or inside another folder.")]
+    async fn create_folder(
+        &self,
+        Parameters(args): Parameters<CreateFolderArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let created = crate::workspace::create_folder(self.app.clone(), args.parent_id, args.name)
+            .await
+            .map_err(mcp_error)?;
+        let folder = created
+            .workspace
+            .nodes
+            .iter()
+            .find(|node| node.id == created.folder_id)
+            .ok_or_else(|| {
+                McpError::internal_error("Created folder was missing from the workspace.", None)
+            })?;
+        json_result(json!({
+            "folderId": created.folder_id,
+            "path": node_path(&created.workspace.nodes, folder),
+        }))
+    }
+
+    #[tool(description = "Rename a non-system folder.")]
+    async fn rename_folder(
+        &self,
+        Parameters(args): Parameters<RenameFolderArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        load_folder_node(&self.app, &args.folder_id)
+            .await
+            .map_err(mcp_error)?;
+        crate::workspace::rename_folder(self.app.clone(), args.folder_id.clone(), args.name)
+            .await
+            .map_err(mcp_error)?;
+        json_result(json!({ "renamed": true, "folderId": args.folder_id }))
+    }
+
+    #[tool(
+        description = "Move a folder to another folder, the workspace root, or a sibling position."
+    )]
+    async fn move_folder(
+        &self,
+        Parameters(args): Parameters<MoveFolderArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        load_folder_node(&self.app, &args.folder_id)
+            .await
+            .map_err(mcp_error)?;
+        crate::workspace::move_node(
+            self.app.clone(),
+            args.folder_id.clone(),
+            args.parent_id,
+            args.index.unwrap_or(i64::MAX),
+        )
+        .await
+        .map_err(mcp_error)?;
+        json_result(json!({ "moved": true, "folderId": args.folder_id }))
     }
 
     #[tool(description = "Search note titles and bodies with Novion's full-text search syntax.")]
@@ -678,6 +779,104 @@ impl NovionMcp {
         json_result(json!({ "moved": true }))
     }
 
+    #[tool(description = "Archive a note under Novion's Completed system folder.")]
+    async fn archive_note(
+        &self,
+        Parameters(args): Parameters<NoteIdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let node = load_note_node(&self.app, &args.note_id)
+            .await
+            .map_err(mcp_error)?;
+        let root = workspace_root(&self.app).map_err(mcp_error)?;
+        let workspace = crate::workspace::load_shared(&Paths::new(root))
+            .await
+            .map_err(mcp_error)?;
+        if crate::workspace::in_trash(&workspace.nodes, &node.id) {
+            return Err(McpError::invalid_params(
+                "Restore the note before archiving it.".to_string(),
+                None,
+            ));
+        }
+        if !node_archived(&node) {
+            crate::workspace::set_completed(self.app.clone(), args.note_id, true)
+                .await
+                .map_err(mcp_error)?;
+        }
+        json_result(json!({ "archived": true }))
+    }
+
+    #[tool(description = "Restore an archived note to its previous folder.")]
+    async fn unarchive_note(
+        &self,
+        Parameters(args): Parameters<NoteIdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let node = load_note_node(&self.app, &args.note_id)
+            .await
+            .map_err(mcp_error)?;
+        let root = workspace_root(&self.app).map_err(mcp_error)?;
+        let workspace = crate::workspace::load_shared(&Paths::new(root))
+            .await
+            .map_err(mcp_error)?;
+        if crate::workspace::in_trash(&workspace.nodes, &node.id) {
+            return Err(McpError::invalid_params(
+                "Use restore_note for a note in Trash.".to_string(),
+                None,
+            ));
+        }
+        if node_archived(&node) {
+            crate::workspace::set_completed(self.app.clone(), args.note_id, false)
+                .await
+                .map_err(mcp_error)?;
+        }
+        json_result(json!({ "archived": false }))
+    }
+
+    #[tool(description = "Pin a note to the top of its folder.")]
+    async fn pin_note(
+        &self,
+        Parameters(args): Parameters<NoteIdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let node = load_note_node(&self.app, &args.note_id)
+            .await
+            .map_err(mcp_error)?;
+        if node.pinned_at.is_none() {
+            crate::workspace::set_pinned(self.app.clone(), args.note_id, true)
+                .await
+                .map_err(mcp_error)?;
+        }
+        json_result(json!({ "pinned": true }))
+    }
+
+    #[tool(description = "Remove a note from the top of its folder.")]
+    async fn unpin_note(
+        &self,
+        Parameters(args): Parameters<NoteIdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let node = load_note_node(&self.app, &args.note_id)
+            .await
+            .map_err(mcp_error)?;
+        if node.pinned_at.is_some() {
+            crate::workspace::set_pinned(self.app.clone(), args.note_id, false)
+                .await
+                .map_err(mcp_error)?;
+        }
+        json_result(json!({ "pinned": false }))
+    }
+
+    #[tool(description = "List notes that link to the given note.")]
+    async fn get_backlinks(
+        &self,
+        Parameters(args): Parameters<NoteIdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        load_note_node(&self.app, &args.note_id)
+            .await
+            .map_err(mcp_error)?;
+        let links = crate::links::backlinks_doc(self.app.clone(), args.note_id)
+            .await
+            .map_err(mcp_error)?;
+        json_result(links)
+    }
+
     #[tool(description = "Move a note into Novion's recoverable Trash.")]
     async fn delete_note(
         &self,
@@ -710,7 +909,7 @@ impl ServerHandler for NovionMcp {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::from_build_env())
             .with_instructions(
-                "Novion MCP provides local note listing, search, reading, creation, revision-checked updates, moving, trashing, and restoration. Note bodies use Markdown.".to_string(),
+                "Novion MCP provides local note and folder listing, search, reading, creation, revision-checked updates, moving, archiving, pinning, backlinks, trashing, and restoration. Note bodies use Markdown.".to_string(),
             )
     }
 }
@@ -744,6 +943,57 @@ mod tests {
         assert!(!token_authorized(true, "secret", ""));
         assert!(!token_authorized(true, "secret", "wrong"));
         assert!(!token_authorized(true, "", ""));
+    }
+
+    #[test]
+    fn tool_catalog_contains_organization_tools_without_deletion() {
+        let names: Vec<String> = NovionMcp::tool_router()
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+
+        for expected in [
+            "create_folder",
+            "rename_folder",
+            "move_folder",
+            "archive_note",
+            "unarchive_note",
+            "pin_note",
+            "unpin_note",
+            "get_backlinks",
+        ] {
+            assert!(names.iter().any(|name| name == expected), "{expected}");
+        }
+        assert!(!names.iter().any(|name| name == "delete_folder"));
+        assert!(!names.iter().any(|name| name.contains("purge")));
+    }
+
+    #[test]
+    fn archived_state_follows_completed_timestamp() {
+        let mut node = Node::new(
+            "d_test".to_string(),
+            NodeKind::Doc,
+            "Test".to_string(),
+            None,
+            0,
+        );
+        assert!(!node_archived(&node));
+        node.completed_at = Some(1);
+        assert!(node_archived(&node));
+    }
+
+    #[test]
+    fn backlinks_serialize_with_their_link_context() {
+        let value = serde_json::to_value(crate::links::Backlink {
+            id: "d_source".to_string(),
+            title: "Source".to_string(),
+            context: "See [[Target]]".to_string(),
+        })
+        .unwrap();
+        assert_eq!(value["id"], "d_source");
+        assert_eq!(value["title"], "Source");
+        assert_eq!(value["context"], "See [[Target]]");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 # MCP server
 
 Novion can run an optional Model Context Protocol (MCP) server so a local AI
-client can search, read, create, and edit notes in the active workspace.
+client can search, read, create, edit, and organize notes and folders in the
+active workspace.
 
 The listener is local-only. It binds to `127.0.0.1`, does not start with
 Novion, and stops when you press **Stop server** or quit the app. It is
@@ -120,13 +121,20 @@ snake_case, while returned object fields use camelCase.
 
 | Tool | Arguments | Returns / behavior |
 | --- | --- | --- |
-| `list_notes` | `include_trash` (bool, default `false`), `parent_id` (optional folder id), `root_only` (bool, default `false`) | Note summaries with `id`, `title`, `parentId`, `path`, `updatedAt`, `revision`, and `trashed`. |
+| `list_notes` | `include_trash` (bool, default `false`), `parent_id` (optional folder id), `root_only` (bool, default `false`) | Note summaries with `id`, `title`, `parentId`, `path`, `updatedAt`, `revision`, `trashed`, `archived`, and `pinned`. |
 | `list_folders` | `parent_id` (optional folder id) | Active, non-system folders with `id`, `name`, `parentId`, and `path`. |
+| `create_folder` | `name`, `parent_id` (optional) | Creates a folder and returns its `folderId` and `path`. |
+| `rename_folder` | `folder_id`, `name` | Renames a non-system folder. |
+| `move_folder` | `folder_id`, `parent_id` (optional), `index` (optional) | Moves or reorders a folder. |
 | `search_notes` | `query` (string) | Search hits with `id`, `title`, `snippet`, `titleMatch`, and `updatedAt`. |
 | `get_note` | `note_id` | Note metadata plus `contentMarkdown` and a `revision` marker. |
 | `create_note` | `title`, `content_markdown` (optional), `parent_id` (optional) | The new note's `id` and `revision`. |
 | `update_note` | `note_id`, `expected_revision`, `title` (optional), `content_markdown` (optional) | The new `revision`. |
 | `move_note` | `note_id`, `parent_id` (optional), `index` (optional) | `{ "moved": true }`. |
+| `archive_note` | `note_id` | Moves the note to Completed. |
+| `unarchive_note` | `note_id` | Restores an archived note to its previous folder. |
+| `pin_note` / `unpin_note` | `note_id` | Pins or unpins a note in its folder. |
+| `get_backlinks` | `note_id` | Notes that link to this note. |
 | `delete_note` | `note_id` | `{ "trashed": true }`; moves the note to Trash. |
 | `restore_note` | `note_id` | `{ "restored": true }`; restores from Trash when possible. |
 
@@ -147,6 +155,31 @@ Lists folders that can be used as a `parent_id`. System folders such as Trash
 and Completed are not returned, and folders inside Trash are excluded.
 
 Use `parent_id` to list only direct child folders.
+
+### `create_folder`
+
+Creates a folder at the workspace root, or inside an existing folder when
+`parent_id` is supplied.
+
+- The parent must be a normal, active folder.
+- System folders such as Trash and Completed cannot receive manual content.
+- The response contains the new `folderId` and slash-separated `path`.
+
+### `rename_folder`
+
+Renames an existing folder by id.
+
+- System folders cannot be renamed.
+- Empty names receive the same default as the app UI.
+
+### `move_folder`
+
+Moves or reorders a folder.
+
+- Omit `parent_id` to move it to the workspace root.
+- `index` is a zero-based sibling position. Omit it to append.
+- Moving a folder into itself or one of its descendants is rejected.
+- System folders cannot be moved.
 
 ### `search_notes`
 
@@ -209,6 +242,27 @@ the note.
 ### `restore_note`
 
 Restores a trashed note, returning it to its previous folder when possible.
+
+### `archive_note` and `unarchive_note`
+
+Archive moves a note into Novion's Completed system folder. Unarchive returns
+it to the folder it came from.
+
+- Both tools are idempotent: repeating the same state returns success without
+  another write.
+- A note in Trash cannot be archived. Restore it first with `restore_note`.
+- `unarchive_note` only handles archived notes. Use `restore_note` for Trash.
+
+### `pin_note` and `unpin_note`
+
+Pin a note to the top of its folder, or remove the pin. Notes in Trash cannot
+be pinned. Repeating the current state is a no-op.
+
+### `get_backlinks`
+
+Returns notes that link to the requested note. Each result contains the source
+note's `id`, `title`, and a short `context` excerpt around the first link.
+Sources in Trash are excluded.
 
 ## Revision workflow
 
@@ -274,8 +328,7 @@ be passed directly back to `update_note`.
 
 The MCP surface is intentionally limited:
 
-- It can list folders but cannot create, rename, move, or delete them.
-- It cannot permanently delete a note or empty Trash.
+- It cannot delete folders, permanently delete a note, or empty Trash.
 - It does not expose version history, import/export, Notion sync, storage
   switching, or application updates.
 - It does not upload or manage assets.
