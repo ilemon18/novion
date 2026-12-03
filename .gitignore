@@ -4,6 +4,7 @@ dist-ssr
 release
 *.local
 .DS_Store
+.impeccable
 
 # marketing site (untracked by design)
 website

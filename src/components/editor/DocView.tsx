@@ -23,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { formatShortcut } from "@/lib/platform";
 import { absolutizeContent, relativizeContent, serializeContent } from "./doc-content";
+import { caretPointInRect } from "./doc-focus";
 import { DocActionButton } from "./DocAction";
 import { DocEditor, type OutlineItem } from "./DocEditor";
 import { DocMenu } from "./DocMenu";
@@ -51,6 +52,26 @@ type Banner =
   | { kind: "conflict" }
   | { kind: "external" }
   | null;
+
+/** Surfaces that own their own click/focus handling. A blank-page click must
+ *  never steal focus from a control, an open menu, or the editable itself. */
+const BLANK_CLICK_SKIP = [
+  "button",
+  "a",
+  "input",
+  "textarea",
+  "select",
+  "label",
+  "[contenteditable='true']",
+  ".tiptap",
+  ".ProseMirror",
+  "[role='menu']",
+  "[role='listbox']",
+  "[role='menuitem']",
+  "[role='option']",
+  "[role='dialog']",
+  "[data-no-focus]",
+].join(",");
 
 export default function DocView({ docId, active = true }: { docId: string; active?: boolean }) {
   const t = useT();
@@ -96,6 +117,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const featuresRev = useUi((s) => s.featuresRev);
   const outlineVisible = features.outline && outlineOpen;
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** the body block: blank clicks at or below this point focus the editor */
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const titleRef = useRef(nodeName);
   const rootRef = useRef(rootPath);
@@ -110,6 +133,50 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   /** mtime of the file this client is looking at; `0` = never loaded */
   const stampRef = useRef(0);
   const docKey = `doc:${docId}`;
+
+  /**
+   * The page around the editor is part of the document too: clicking below the
+   * last line, in the side gutters, or in the 18vh bottom padding should put
+   * the caret where the click points instead of forcing a click on a line.
+   * Interactive surfaces and the header keep their native behavior.
+   */
+  const focusFromBlank = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!active || event.button !== 0) return;
+
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || target.closest(BLANK_CLICK_SKIP)) return;
+
+      const body = bodyRef.current;
+      if (!body) return;
+      // title, action row and banners stay untouched
+      if (event.clientY < body.getBoundingClientRect().top) return;
+
+      const ed = editorRef.current;
+      if (!ed || ed.isDestroyed) return;
+
+      // never swallow a scrollbar drag (classic scrollbars / stable gutter)
+      const pane = scrollRef.current;
+      if (pane) {
+        const paneRect = pane.getBoundingClientRect();
+        if (event.clientX - paneRect.left >= pane.clientWidth) return;
+      }
+
+      event.preventDefault();
+      const point = caretPointInRect(
+        event.clientX,
+        event.clientY,
+        ed.view.dom.getBoundingClientRect(),
+      );
+      const pos = ed.view.posAtCoords(point)?.pos;
+      if (typeof pos === "number") {
+        ed.chain().focus(pos).run();
+      } else {
+        ed.chain().focus("end").run();
+      }
+    },
+    [active],
+  );
 
   /**
    * Feature toggles change the editor's extension options, and `useEditor`
@@ -485,193 +552,199 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             </div>
           )}
         </div>
-        <div ref={scrollRef} className="doc-scroll scroller scroll-pane flex-1">
-          <div className="mx-auto w-full max-w-[860px] px-8 pb-[18vh] pt-[42px]">
-            {(trashed || completed) && (
-              <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-[12.5px] text-muted-foreground">
-                <span className="min-w-0 flex-1 leading-relaxed">
-                  {trashed
-                    ? t("This document is in the trash. Restoring returns it to its original location.")
-                    : t("This document is archived.")}
-                </span>
-                <Button size="sm" variant="outline" onClick={() => void restore(docId)}>
-                  <RotateCcw className="size-4" />
-                  {t("Restore")}
-                </Button>
-              </div>
-            )}
-
-            {banner && (
-              <div
-                className={cn(
-                  "mb-4 rounded-lg border px-3 py-2.5",
-                  banner.kind === "conflict"
-                    ? "border-warning/40 bg-warning/10"
-                    : "border-border bg-muted/50",
-                )}
-              >
-                <div className="text-[12.5px] font-medium">
-                  {banner.kind === "conflict"
-                    ? t("The file on disk was changed on another device")
-                    : t("The file on disk has been updated")}
-                </div>
-                <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-                  {banner.kind === "conflict"
-                    ? t("Autosave is paused. Choose which version to keep.")
-                    : t("Reloading discards unsaved edits.")}
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {banner.kind === "conflict" ? (
-                    <>
-                      <Button size="sm" variant="default" onClick={() => void keepMine()}>
-                        {t("Keep my version")}
-                      </Button>
-                      <Button size="sm" variant="outline" onClick={() => void keepBoth()}>
-                        {t("Keep both")}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={reloadFromDisk}>
-                        {t("Use the version on disk")}
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button size="sm" variant="default" onClick={reloadFromDisk}>
-                        {t("Reload")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setBanner(null)}
-                      >
-                        {t("Later")}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="mb-2.5 flex items-center justify-end gap-1 text-[11.5px] text-muted-foreground">
-              <div className="flex shrink-0 items-center gap-1">
-                {!trashed && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <DocActionButton
-                        onClick={() => void setPinned(docId, !pinned)}
-                        aria-label={pinned ? t("Unpin") : t("Pin")}
-                      >
-                        {pinned ? (
-                          <PinOff className="size-4.5" strokeWidth={1.7} />
-                        ) : (
-                          <Pin className="size-4.5" strokeWidth={1.7} />
-                        )}
-                      </DocActionButton>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">
-                      {pinned ? t("Unpin") : t("Pin")}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <DocActionButton
-                      onClick={() => setFindOpen(!findOpen)}
-                      active={findOpen}
-                      aria-label={t("Find in this document")}
-                      aria-pressed={findOpen}
-                    >
-                      <span className="text-[12.5px] font-medium leading-none">{formatShortcut("⌘F")}</span>
-                    </DocActionButton>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">{t("Find in this document")}</TooltipContent>
-                </Tooltip>
-                {features.outline && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <DocActionButton
-                        onClick={() => setOutlineOpen(!outlineOpen)}
-                        active={outlineOpen}
-                        aria-label={outlineOpen ? t("Hide outline") : t("Show outline")}
-                        aria-pressed={outlineOpen}
-                      >
-                        <ListTree className="size-4.5" strokeWidth={1.7} />
-                      </DocActionButton>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">
-                      {outlineOpen ? t("Hide outline") : t("Show outline")}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-                <DocMenu docId={docId} />
-              </div>
-            </div>
-            <DocTitle
-              value={isLoaded ? title : ""}
-              onChange={onTitleChange}
-              onCommit={flushRename}
-              inputRef={titleInputRef}
-              onBlur={flushRename}
-              onEnter={() => {
-                editorRef.current?.chain().focus("end").run();
-              }}
-            />
-
-            <div className="mt-3">
-              {isLoaded && loaded ? (
-                <DocEditor
-                  key={`${docId}:${revision}`}
-                  initialContent={loaded.content}
-                  features={features}
-                  onChange={(json) => schedule(json)}
-                  onEditorReady={(ed) => {
-                    editorRef.current = ed;
-                    setEditor(ed);
-                  }}
-                  onError={(msg) => setError(msg)}
-                  onOutline={setOutline}
-                  outlineEnabled={active && outlineVisible}
-                />
-              ) : (
-                <div className="space-y-2.5 pt-2">
-                  <div className="h-4 w-[62%] animate-pulse rounded bg-muted" />
-                  <div className="h-4 w-[48%] animate-pulse rounded bg-muted" />
-                  <div className="h-4 w-[55%] animate-pulse rounded bg-muted" />
+        <div
+          ref={scrollRef}
+          data-no-window-drag
+          className="doc-scroll scroller scroll-pane flex-1"
+        >
+          <div className="min-h-full w-full" onMouseDown={focusFromBlank}>
+            <div className="mx-auto w-full max-w-[860px] px-8 pb-[18vh] pt-[42px]">
+              {(trashed || completed) && (
+                <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-[12.5px] text-muted-foreground">
+                  <span className="min-w-0 flex-1 leading-relaxed">
+                    {trashed
+                      ? t("This document is in the trash. Restoring returns it to its original location.")
+                      : t("This document is archived.")}
+                  </span>
+                  <Button size="sm" variant="outline" onClick={() => void restore(docId)}>
+                    <RotateCcw className="size-4" />
+                    {t("Restore")}
+                  </Button>
                 </div>
               )}
-            </div>
 
-            {backlinks.length > 0 && (
-              <section className="mt-10 border-t border-border/70 pt-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-                  <Link2 className="size-3.5" strokeWidth={2} />
-                  {t("Backlinks")}
-                  <span className="tabular-nums opacity-70">{backlinks.length}</span>
+              {banner && (
+                <div
+                  className={cn(
+                    "mb-4 rounded-lg border px-3 py-2.5",
+                    banner.kind === "conflict"
+                      ? "border-warning/40 bg-warning/10"
+                      : "border-border bg-muted/50",
+                  )}
+                >
+                  <div className="text-[12.5px] font-medium">
+                    {banner.kind === "conflict"
+                      ? t("The file on disk was changed on another device")
+                      : t("The file on disk has been updated")}
+                  </div>
+                  <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
+                    {banner.kind === "conflict"
+                      ? t("Autosave is paused. Choose which version to keep.")
+                      : t("Reloading discards unsaved edits.")}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {banner.kind === "conflict" ? (
+                      <>
+                        <Button size="sm" variant="default" onClick={() => void keepMine()}>
+                          {t("Keep my version")}
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => void keepBoth()}>
+                          {t("Keep both")}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={reloadFromDisk}>
+                          {t("Use the version on disk")}
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button size="sm" variant="default" onClick={reloadFromDisk}>
+                          {t("Reload")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setBanner(null)}
+                        >
+                          {t("Later")}
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <ul className="mt-1.5 space-y-0.5">
-                  {backlinks.map((link) => (
-                    <li key={link.id}>
-                      <button
-                        type="button"
-                        onClick={() => useWorkspace.getState().reveal(link.id)}
-                        className="group flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent/60"
-                      >
-                        <ArrowUpRight className="mt-[3px] size-3.5 shrink-0 text-muted-foreground/70" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-medium">
-                            {link.title || t("Untitled")}
-                          </span>
-                          {link.context && (
-                            <span className="mt-0.5 line-clamp-1 block text-[11.5px] text-muted-foreground">
-                              {link.context}
-                            </span>
+              )}
+
+              <div className="mb-2.5 flex items-center justify-end gap-1 text-[11.5px] text-muted-foreground">
+                <div className="flex shrink-0 items-center gap-1">
+                  {!trashed && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DocActionButton
+                          onClick={() => void setPinned(docId, !pinned)}
+                          aria-label={pinned ? t("Unpin") : t("Pin")}
+                        >
+                          {pinned ? (
+                            <PinOff className="size-4.5" strokeWidth={1.7} />
+                          ) : (
+                            <Pin className="size-4.5" strokeWidth={1.7} />
                           )}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+                        </DocActionButton>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">
+                        {pinned ? t("Unpin") : t("Pin")}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <DocActionButton
+                        onClick={() => setFindOpen(!findOpen)}
+                        active={findOpen}
+                        aria-label={t("Find in this document")}
+                        aria-pressed={findOpen}
+                      >
+                        <span className="text-[12.5px] font-medium leading-none">{formatShortcut("⌘F")}</span>
+                      </DocActionButton>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">{t("Find in this document")}</TooltipContent>
+                  </Tooltip>
+                  {features.outline && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DocActionButton
+                          onClick={() => setOutlineOpen(!outlineOpen)}
+                          active={outlineOpen}
+                          aria-label={outlineOpen ? t("Hide outline") : t("Show outline")}
+                          aria-pressed={outlineOpen}
+                        >
+                          <ListTree className="size-4.5" strokeWidth={1.7} />
+                        </DocActionButton>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">
+                        {outlineOpen ? t("Hide outline") : t("Show outline")}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                  <DocMenu docId={docId} />
+                </div>
+              </div>
+              <DocTitle
+                value={isLoaded ? title : ""}
+                onChange={onTitleChange}
+                onCommit={flushRename}
+                inputRef={titleInputRef}
+                onBlur={flushRename}
+                onEnter={() => {
+                  editorRef.current?.chain().focus("end").run();
+                }}
+              />
+
+              <div ref={bodyRef} className="pt-3">
+                {isLoaded && loaded ? (
+                  <DocEditor
+                    key={`${docId}:${revision}`}
+                    initialContent={loaded.content}
+                    features={features}
+                    onChange={(json) => schedule(json)}
+                    onEditorReady={(ed) => {
+                      editorRef.current = ed;
+                      setEditor(ed);
+                    }}
+                    onError={(msg) => setError(msg)}
+                    onOutline={setOutline}
+                    outlineEnabled={active && outlineVisible}
+                  />
+                ) : (
+                  <div className="space-y-2.5 pt-2">
+                    <div className="h-4 w-[62%] animate-pulse rounded bg-muted" />
+                    <div className="h-4 w-[48%] animate-pulse rounded bg-muted" />
+                    <div className="h-4 w-[55%] animate-pulse rounded bg-muted" />
+                  </div>
+                )}
+              </div>
+
+              {backlinks.length > 0 && (
+                <section className="mt-10 border-t border-border/70 pt-3">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+                    <Link2 className="size-3.5" strokeWidth={2} />
+                    {t("Backlinks")}
+                    <span className="tabular-nums opacity-70">{backlinks.length}</span>
+                  </div>
+                  <ul className="mt-1.5 space-y-0.5">
+                    {backlinks.map((link) => (
+                      <li key={link.id}>
+                        <button
+                          type="button"
+                          onClick={() => useWorkspace.getState().reveal(link.id)}
+                          className="group flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent/60"
+                        >
+                          <ArrowUpRight className="mt-[3px] size-3.5 shrink-0 text-muted-foreground/70" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13px] font-medium">
+                              {link.title || t("Untitled")}
+                            </span>
+                            {link.context && (
+                              <span className="mt-0.5 line-clamp-1 block text-[11.5px] text-muted-foreground">
+                                {link.context}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
           </div>
         </div>
 
