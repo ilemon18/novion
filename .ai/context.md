@@ -40,7 +40,7 @@
 | **Asset ops** | `src-tauri/src/assets.rs` (save/delete images) |
 | **Notion sync** | `src-tauri/src/notion.rs` (token, HTTP, errors), `notion_blocks.rs` (TipTap → Notion), `notion_sync.rs` (one-way Novion → Notion mirror: incremental/forced body push, trash propagation, self-healing sync root, 已归档 folder) |
 | **Notion UI** | `src/components/settings/NotionSection.tsx`, `src/store/notion.ts` |
-| **MCP server** | `src-tauri/src/mcp.rs` (17 tools, Streamable HTTP, bearer auth), `src-tauri/src/config.rs` (`mcpPort` / `mcpToken`), `src/components/settings/McpSection.tsx`, `src/lib/tauri.ts` |
+| **MCP server** | `src-tauri/src/mcp.rs` (18 tools, Streamable HTTP, bearer auth), `src-tauri/src/config.rs` (`mcpPort` / `mcpToken`), `src/components/settings/McpSection.tsx`, `src/lib/tauri.ts` |
 | **LAN sharing** | `src-tauri/src/remote/` — `mod.rs` (commands, session, pairing lifecycle), `store.rs` (config, token hashes, CA/cert), `server.rs` (HTTPS routes, RPC dispatch), `client.rs` (pair/hello/pinned RPC), `discovery.rs` (mDNS), `asset_proxy.rs` (client image proxy); `src/store/remote.ts`, `src/components/settings/SharingSection.tsx`, `src/lib/tauri.ts` |
 | **Atomic writes** | `src-tauri/src/atomic.rs` (temp → fsync → rename) |
 | **Error types** | `src-tauri/src/error.rs` (structured {code, message}) |
@@ -141,7 +141,7 @@ Verify headlessly. Run only what covers the change:
 
 ### MCP
 - **Loopback only**: binds to `127.0.0.1`; never starts with the app
-- **Tools only**: 9 note tools; no resources, prompts, folder mutations, permanent delete, history, or asset upload
+- **Tools only**: note and folder tools plus a `sync_notion` trigger for the Settings mirror; no resources, prompts, permanent delete, history, or asset upload
 - **Revisions**: `get_note` returns an opaque `revision`; `update_note` requires `expected_revision` and replaces the full body
 - **Remote lock**: MCP settings are blocked while connected to a shared workspace
 

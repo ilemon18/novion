@@ -33,6 +33,20 @@ const TABLE_ROWS_INLINE: usize = MAX_BLOCKS - 1;
 /// Single-part upload limit; anything bigger degrades to a text placeholder.
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
+/// One run at a time: the Settings page and the MCP `sync_notion` tool drive
+/// the same mapping file, so two concurrent pushes would create duplicate
+/// pages and overwrite each other's ids.
+static SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn acquire_sync() -> AppResult<tokio::sync::MutexGuard<'static, ()>> {
+    SYNC_LOCK.try_lock().map_err(|_| {
+        AppError::new(
+            "notion_sync_busy",
+            "正在同步到 Notion：请等这次同步结束后再试一次",
+        )
+    })
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncFailure {
@@ -1529,6 +1543,7 @@ pub async fn notion_sync_docs<R: Runtime>(
     app: AppHandle<R>,
     force: Option<bool>,
 ) -> AppResult<SyncStats> {
+    let _running = acquire_sync()?;
     let client = NotionClient::from_app(&app)?;
     let paths = Paths::new(workspace_root(&app)?);
     paths.ensure_dirs().await?;
@@ -1590,6 +1605,18 @@ async fn finish<R: Runtime>(mut ctx: Ctx<'_, R>) -> AppResult<SyncStats> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rejects_a_second_concurrent_sync() {
+        let first = acquire_sync().expect("the first run takes the lock");
+        let second = acquire_sync();
+        assert_eq!(
+            second.err().map(|error| error.code),
+            Some("notion_sync_busy".to_string())
+        );
+        drop(first);
+        assert!(acquire_sync().is_ok());
+    }
 
     fn doc_link(title: &str, parent: &str, hash: &str) -> PageLink {
         PageLink {

@@ -390,6 +390,13 @@ struct RenameFolderArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct SyncNotionArgs {
+    /// Rewrite every mapped page instead of an incremental push. Slower.
+    #[serde(default)]
+    force: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct MoveFolderArgs {
     folder_id: String,
     /// Existing folder id; omit to move to the workspace root.
@@ -901,6 +908,19 @@ impl NovionMcp {
             .map_err(mcp_error)?;
         json_result(json!({ "restored": true }))
     }
+
+    #[tool(
+        description = "Mirror the whole workspace to Notion exactly like Settings → Notion → Sync. Needs a connected Notion integration and a chosen sync target page; force=true rewrites every mapped page instead of an incremental push."
+    )]
+    async fn sync_notion(
+        &self,
+        Parameters(args): Parameters<SyncNotionArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let stats = crate::notion_sync::notion_sync_docs(self.app.clone(), args.force)
+            .await
+            .map_err(mcp_error)?;
+        json_result(stats)
+    }
 }
 
 #[tool_handler]
@@ -909,7 +929,7 @@ impl ServerHandler for NovionMcp {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::from_build_env())
             .with_instructions(
-                "Novion MCP provides local note and folder listing, search, reading, creation, revision-checked updates, moving, archiving, pinning, backlinks, trashing, and restoration. Note bodies use Markdown.".to_string(),
+                "Novion MCP provides local note and folder listing, search, reading, creation, revision-checked updates, moving, archiving, pinning, backlinks, trashing, restoration, and a one-way Notion sync. Note bodies use Markdown.".to_string(),
             )
     }
 }
@@ -962,6 +982,7 @@ mod tests {
             "pin_note",
             "unpin_note",
             "get_backlinks",
+            "sync_notion",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }

@@ -137,6 +137,7 @@ snake_case, while returned object fields use camelCase.
 | `get_backlinks` | `note_id` | Notes that link to this note. |
 | `delete_note` | `note_id` | `{ "trashed": true }`; moves the note to Trash. |
 | `restore_note` | `note_id` | `{ "restored": true }`; restores from Trash when possible. |
+| `sync_notion` | `force` (bool, default `false`) | One-way Novion → Notion mirror, identical to **Settings → Notion → Sync**. Returns the sync statistics. |
 
 ### `list_notes`
 
@@ -264,6 +265,30 @@ Returns notes that link to the requested note. Each result contains the source
 note's `id`, `title`, and a short `context` excerpt around the first link.
 Sources in Trash are excluded.
 
+### `sync_notion`
+
+Pushes the active workspace to Notion with the same one-way mirror as
+**Settings → Notion → Sync**: folders and notes are created or updated, notes in
+Trash are removed from Notion, and the page mapping is stored so the next run
+stays incremental.
+
+- Requires a saved Notion integration token and a chosen **Sync target** page.
+  Otherwise the call fails with a clear message and nothing is pushed.
+- `force: true` rewrites every mapped page — use it only after the Notion copy
+  was rearranged or edited by hand. It is much slower than a normal push.
+- Returns the sync statistics: `foldersCreated`, `foldersRestored`,
+  `pagesCreated`, `pagesUpdated`, `pagesVerified`, `pagesRestored`,
+  `pagesTrashed`, `imagesUploaded`, `imagesFailed`, `failures`, `lastSyncAt`,
+  and `parentUrl`.
+- Only one sync runs at a time. A second call while a run is in progress fails
+  immediately; the Settings page shows the same progress while it runs.
+- A large workspace can take several minutes and may exceed the client's request
+  timeout. The run finishes on the server and the mapping is saved, but the
+  client may stop waiting — give the call a generous timeout.
+- Edits still pending in the Novion editor (the last second or two of typing)
+  are not flushed by this call. Notes written through MCP are already on disk
+  and are always included.
+
 ## Revision workflow
 
 Use a read-modify-write cycle:
@@ -329,8 +354,11 @@ be passed directly back to `update_note`.
 The MCP surface is intentionally limited:
 
 - It cannot delete folders, permanently delete a note, or empty Trash.
-- It does not expose version history, import/export, Notion sync, storage
-  switching, or application updates.
+- It does not expose version history, import/export, storage switching, or
+  application updates.
+- It cannot connect to Notion or choose the sync target page; do that in
+  **Settings → Notion** first. After that, `sync_notion` runs the same push as
+  the Sync button.
 - It does not upload or manage assets.
 - It does not provide MCP resources or prompts.
 - It is not a LAN sharing service. Remote devices cannot connect to this MCP
