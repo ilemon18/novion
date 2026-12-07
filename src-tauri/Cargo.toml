@@ -4,14 +4,17 @@ version = "0.0.1"
 description = "Novion — local-first knowledge notes"
 authors = ["Novion"]
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.92"
 
 [lib]
 name = "novion_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+# 2.8 links the Windows app manifest (Common-Controls v6) into every target,
+# not just binaries; without it the lib unit-test exe dies at startup on Windows
+# with STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139).
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
