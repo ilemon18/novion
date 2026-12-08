@@ -20,15 +20,11 @@ pub const PAIRING_MAX_ATTEMPTS: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum ClientPermission {
     ReadOnly,
+    #[default]
     ReadWrite,
-}
-
-impl Default for ClientPermission {
-    fn default() -> Self {
-        Self::ReadWrite
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

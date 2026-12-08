@@ -14,6 +14,14 @@ describe("save queue release", () => {
     expect(saveQueue.status("release-basic")).toBe("idle");
   });
 
+  it("reports pending work until the queue is flushed", async () => {
+    expect(saveQueue.hasPending()).toBe(false);
+    saveQueue.schedule("pending-check", async () => {});
+    expect(saveQueue.hasPending()).toBe(true);
+    await saveQueue.flush("pending-check");
+    expect(saveQueue.hasPending()).toBe(false);
+  });
+
   it("does not cancel a save scheduled by a newer view of the same doc", async () => {
     let calls = 0;
     let openGate: () => void = () => {};

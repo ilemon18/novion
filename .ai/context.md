@@ -16,7 +16,7 @@
 | **Sidebar menus** | `src/components/sidebar/node-actions.ts` (one action list for `⋮` + right-click), `NodeContextMenu.tsx`, `src/components/ui/float-menu.tsx` (fixed-position, no popper) |
 | **New-node targets** | `src/lib/tree-targets.ts` (system groups / trash / archive never host new nodes) |
 | **In-app updates** | `src-tauri/src/update.rs` (GitHub Releases check/download/install), `src/store/update.ts` (state machine), `src/lib/update-view.ts` (one status → label/icon/tone mapping, shared by both buttons), `src/components/editor/UpdateButton.tsx` |
-| **Editor UI** | `src/components/editor/DocView.tsx`, `DocEditor.tsx`, `DocTitle.tsx` |
+| **Editor UI** | `src/components/editor/DocView.tsx`, `DocEditor.tsx`, `DocTitle.tsx`, `DocRecovery.tsx` (corrupt-document recovery panel) |
 | **Document tabs** | `src/components/editor/tabs/` (`DocTabHost`, `TabBar`, `TabItem`, `TabContextMenu`), `src/store/tabs.ts`, `src/lib/tabs-state.ts`, `src/lib/tab-actions.ts` |
 | **Slash menu** | `src/components/editor/SlashMenu.tsx`, `extensions/slash-command.ts` |
 | **Block types** | `src/components/editor/slash-items.ts` (23 types) |
@@ -29,15 +29,16 @@
 | **Image handling** | `src/components/editor/image-insert.ts` (paste/drop → asset://) |
 | **Content transform** | `src/components/editor/doc-content.ts` (assets/... ↔ asset:// URL) |
 | **Save queue** | `src/lib/save-scheduler.ts` (debounce, single-flight, retry) |
-| **Workspace state** | `src/store/workspace.ts` (tree, CRUD actions) |
+| **Workspace state** | `src/store/workspace.ts` (tree, CRUD actions, `rev` conflict refresh, fatal storage state) |
+| **Storage unavailable UI** | `src/components/StorageUnavailable.tsx` (blocking iCloud-unavailable screen; explicit local fallback) |
 | **UI state** | `src/store/ui.ts` (theme mode + palette, interface font (`--font-ui`, shell + document), body size, feature flags, sidebar width, dialogs) |
 | **IPC layer** | `src/lib/tauri.ts` (typed invoke wrappers) |
 | **Data models** | `src-tauri/src/models.rs` (camelCase serialization) |
 | **Rust commands** | `src-tauri/src/lib.rs` (registration) |
-| **Path logic** | `src-tauri/src/paths.rs` (~/Documents/Novion, id validation, path traversal protection) |
-| **Workspace ops** | `src-tauri/src/workspace.rs` (workspace.json CRUD; per-root async write lock for local + remote mutations) |
-| **Doc ops** | `src-tauri/src/docs.rs` (read/save document files) |
-| **Asset ops** | `src-tauri/src/assets.rs` (save/delete images) |
+| **Path logic** | `src-tauri/src/paths.rs` (~/Documents/Novion, id validation, path traversal protection, backup/corrupt paths, fail-closed iCloud resolver) |
+| **Workspace ops** | `src-tauri/src/workspace.rs` (workspace.json CRUD, `rev` CAS, `.bak` recovery, per-root async write lock) |
+| **Doc ops** | `src-tauri/src/docs.rs` (read/save; `doc_corrupt`/`doc_deleted` guards; mtime+len stamps; `.bak` recovery) |
+| **Asset ops** | `src-tauri/src/assets.rs` (save images; delayed `.trash` retirement; scans docs + history) |
 | **Notion sync** | `src-tauri/src/notion.rs` (token, HTTP, errors), `notion_blocks.rs` (TipTap → Notion), `notion_sync.rs` (one-way Novion → Notion mirror: incremental/forced body push, trash propagation, self-healing sync root, 已归档 folder) |
 | **Notion UI** | `src/components/settings/NotionSection.tsx`, `src/store/notion.ts` |
 | **MCP server** | `src-tauri/src/mcp.rs` (18 tools, Streamable HTTP, bearer auth), `src-tauri/src/config.rs` (`mcpPort` / `mcpToken`), `src/components/settings/McpSection.tsx`, `src/lib/tauri.ts` |
@@ -58,6 +59,8 @@
 - **Atomicity**: All writes via `atomic.rs` (temp → flush+sync_all → rename)
 - **Path safety**: NO hardcoded paths, derive from `document_dir()`, validate ids
 - **Errors**: Always `Result<T, AppError>`, NO `unwrap()`/`expect()`
+- **Stability**: workspace writes use `rev` compare-and-swap; document saves use `(mtime, len)` and never recreate a file deleted elsewhere; corrupt files return `doc_corrupt` and open `DocRecovery`, never an empty editable body.
+- **Recovery**: workspace/doc `.bak` files are one generation; assets are retired to `assets/.trash` for 7 days, and history snapshots keep image refs alive.
 - **Serialization**: `#[serde(rename_all = "camelCase")]` for JS interop
 
 ### IPC Pattern
@@ -88,7 +91,8 @@ Verify headlessly. Run only what covers the change:
 |---------|-----|
 | TS/React UI code | `pnpm build` (tsc --noEmit + vite build) |
 | Frontend logic | `pnpm test` (vitest) |
-| Rust (`src-tauri/`) | `cargo test --manifest-path src-tauri/Cargo.toml` |
+| Rust (`src-tauri/`), iterating | `cargo check --tests --manifest-path src-tauri/Cargo.toml` |
+| Rust (`src-tauri/`), final pass | `cargo test --lib --manifest-path src-tauri/Cargo.toml` |
 | User-facing strings | `pnpm check:i18n` |
 
 ### Do not GUI-test by default

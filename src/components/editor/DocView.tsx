@@ -9,7 +9,7 @@ import {
   PinOff,
   RotateCcw,
 } from "lucide-react";
-import { api, errorMessage, type Backlink } from "@/lib/tauri";
+import { api, errorCode, errorMessage, type Backlink } from "@/lib/tauri";
 import { saveQueue } from "@/lib/save-scheduler";
 import { clearActiveEditor, setActiveEditor } from "@/lib/editor-registry";
 import { decideExternalChange } from "@/lib/external-change";
@@ -28,6 +28,7 @@ import { DocActionButton } from "./DocAction";
 import { DocEditor, type OutlineItem } from "./DocEditor";
 import { DocMenu } from "./DocMenu";
 import { DocOutline } from "./DocOutline";
+import { DocRecovery } from "./DocRecovery";
 import { DocTitle } from "./DocTitle";
 import { FindBar } from "./FindBar";
 import { SaveIndicator } from "./SaveIndicator";
@@ -41,16 +42,17 @@ const STAMP_POLL_MS = 6000;
 const SHARED_STAMP_POLL_MS = 2000;
 
 function isConflict(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    (err as { code?: string }).code === "doc_conflict"
-  );
+  return errorCode(err) === "doc_conflict";
+}
+
+function isDeleted(err: unknown): boolean {
+  return errorCode(err) === "doc_deleted";
 }
 
 type Banner =
   | { kind: "conflict" }
   | { kind: "external" }
+  | { kind: "deleted" }
   | null;
 
 /** Surfaces that own their own click/focus handling. A blank-page click must
@@ -104,6 +106,9 @@ export default function DocView({ docId, active = true }: { docId: string; activ
    * TipTap keep the previous document's content (its `useEditor` deps are []).
    */
   const [loaded, setLoaded] = useState<{ docId: string; content: unknown } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** Set when this file was deleted/corrupt: no autosave may run until resolved. */
+  const blockedRef = useRef(false);
   const [title, setTitle] = useState(nodeName);
   /** bumped after a history restore so the whole editor is rebuilt */
   const [revision, setRevision] = useState(0);
@@ -131,7 +136,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   /** last content the editor handed over, for "keep mine" after a conflict */
   const snapshotRef = useRef<unknown>(null);
   /** mtime of the file this client is looking at; `0` = never loaded */
-  const stampRef = useRef(0);
+  const stampRef = useRef({ mtimeMs: 0, len: 0 });
   const docKey = `doc:${docId}`;
 
   /**
@@ -211,7 +216,10 @@ export default function DocView({ docId, active = true }: { docId: string; activ
    */
   const schedule = useCallback(
     (snapshot: unknown) => {
+      // Keep the latest buffer even while a deleted/corrupt banner is showing:
+      // "Save as new note" must save what the user just typed.
       snapshotRef.current = snapshot;
+      if (blockedRef.current) return;
       const titleSnapshot = titleRef.current;
       const base = stampRef.current;
       saveQueue.schedule(docKey, async () => {
@@ -220,14 +228,25 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             docId,
             titleSnapshot.trim() || "Untitled",
             relativizeContent(serializeContent(snapshot), rootRef.current),
-            base,
+            base.mtimeMs,
+            base.len,
           );
           // keep the stamp in sync so our own write is never read as an
           // external change by the poll below
-          stampRef.current = saved.mtimeMs;
+          stampRef.current = { mtimeMs: saved.mtimeMs, len: saved.len };
           setBanner(null);
         } catch (err) {
-          if (isConflict(err)) setBanner({ kind: "conflict" });
+          if (isDeleted(err)) {
+            blockedRef.current = true;
+            saveQueue.cancel(docKey);
+            setBanner({ kind: "deleted" });
+          } else if (errorCode(err) === "doc_corrupt") {
+            blockedRef.current = true;
+            saveQueue.cancel(docKey);
+            setLoadError(errorMessage(err));
+          } else if (isConflict(err)) {
+            setBanner({ kind: "conflict" });
+          }
           throw err;
         }
       });
@@ -243,7 +262,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const refreshStamp = useCallback(async () => {
     try {
       const stamp = await api.docStamp(docId);
-      if (stamp.exists) stampRef.current = stamp.mtimeMs;
+      if (stamp.exists) stampRef.current = { mtimeMs: stamp.mtimeMs, len: stamp.len };
     } catch {
       /* the next save or poll will resync */
     }
@@ -256,6 +275,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
    */
   const commitRename = useCallback(
     async (value: string) => {
+      if (blockedRef.current) return;
       renameInFlightRef.current += 1;
       try {
         await rename(docId, value);
@@ -278,6 +298,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const reloadFromDisk = useCallback(() => {
     saveQueue.cancel(docKey);
     snapshotRef.current = null;
+    blockedRef.current = false;
+    setLoadError(null);
     setBanner(null);
     setOutline([]);
     clearActiveEditor(editorRef.current);
@@ -292,10 +314,12 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     let alive = true;
     (async () => {
       try {
+        blockedRef.current = false;
+        setLoadError(null);
         const doc = await api.readDoc(docId);
         const stamp = await api.docStamp(docId);
         if (!alive) return;
-        stampRef.current = stamp.mtimeMs;
+        stampRef.current = { mtimeMs: stamp.mtimeMs, len: stamp.len };
         setBanner(null);
         const wsNode = useWorkspace.getState().nodes[docId];
         const name = wsNode?.name ?? doc.title ?? "";
@@ -308,17 +332,24 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         // had landed on the document body, which read as "sometimes it works".
       } catch (err) {
         if (!alive) return;
-        setError(errorMessage(err));
-        setLoaded({ docId, content: EMPTY_DOC });
+        blockedRef.current = true;
+        setLoaded(null);
+        setLoadError(errorMessage(err));
       }
     })();
     return () => {
       alive = false;
-      // persist the outgoing document before it loses the editor; `release`
-      // keeps a newer view of the same doc from losing its queued write
-      void saveQueue.release(docKey);
+      // A node removed from the tree (deleted on another device) must not have
+      // its pending body written back as an orphan file.
+      if (!useWorkspace.getState().nodes[docId]) {
+        saveQueue.cancel(docKey);
+      } else {
+        // persist the outgoing document before it loses the editor; `release`
+        // keeps a newer view of the same doc from losing its queued write
+        void saveQueue.release(docKey);
+      }
     };
-  }, [docId, docKey, rootPath, revision, setError]);
+  }, [docId, docKey, rootPath, revision]);
 
   useEffect(() => () => flushRename(), [flushRename]);
 
@@ -349,8 +380,16 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     const tick = async () => {
       try {
         const stamp = await api.docStamp(docId);
-        if (!alive || !stamp.exists) return;
-        if (stamp.mtimeMs === stampRef.current) {
+        if (!alive) return;
+        if (!stamp.exists) {
+          if (stampRef.current.mtimeMs > 0) {
+            blockedRef.current = true;
+            saveQueue.cancel(docKey);
+            setBanner({ kind: "deleted" });
+          }
+          return;
+        }
+        if (stamp.mtimeMs === stampRef.current.mtimeMs && stamp.len === stampRef.current.len) {
           setBanner((current) => (current?.kind === "external" ? null : current));
           return;
         }
@@ -417,6 +456,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   }, [active, docId, loaded?.docId, revision]);
 
   const onTitleChange = (value: string) => {
+    if (blockedRef.current) return;
     setTitle(value);
     titleRef.current = value;
     if (renameTimer.current !== null) clearTimeout(renameTimer.current);
@@ -440,9 +480,10 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         titleRef.current.trim() || "Untitled",
         relativizeContent(serializeContent(snapshot), rootRef.current),
         undefined,
+        undefined,
         true,
       );
-      stampRef.current = saved.mtimeMs;
+      stampRef.current = { mtimeMs: saved.mtimeMs, len: saved.len };
       notify(t("Overwrote the file on disk with the local version"), { tone: "success" });
     } catch (err) {
       setError(errorMessage(err));
@@ -454,7 +495,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     setBanner(null);
     saveQueue.cancel(docKey);
     if (!snapshot) {
-      reloadFromDisk();
+      if (useWorkspace.getState().nodes[docId] && !blockedRef.current) reloadFromDisk();
+      else useWorkspace.getState().closeDoc(docId);
       return;
     }
     try {
@@ -470,13 +512,25 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         t("Local edits saved as “{name}”", { name: `${name}${t("(local copy)")}` }),
         { tone: "success" },
       );
-      reloadFromDisk();
+      if (useWorkspace.getState().nodes[docId] && !blockedRef.current) reloadFromDisk();
+      else useWorkspace.getState().closeDoc(docId);
     } catch (err) {
       setError(errorMessage(err));
     }
   }, [docId, docKey, notify, reloadFromDisk, setError]);
 
   if (!node) return null;
+
+  if (loadError) {
+    return (
+      <DocRecovery
+        docId={docId}
+        message={loadError}
+        onRetry={reloadFromDisk}
+        onRestored={reloadFromDisk}
+      />
+    );
+  }
 
   const isLoaded = loaded?.docId === docId;
 
@@ -577,20 +631,26 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                 <div
                   className={cn(
                     "mb-4 rounded-lg border px-3 py-2.5",
-                    banner.kind === "conflict"
-                      ? "border-warning/40 bg-warning/10"
-                      : "border-border bg-muted/50",
+                    banner.kind === "external"
+                      ? "border-border bg-muted/50"
+                      : "border-warning/40 bg-warning/10",
                   )}
                 >
                   <div className="text-[12.5px] font-medium">
                     {banner.kind === "conflict"
                       ? t("The file on disk was changed on another device")
-                      : t("The file on disk has been updated")}
+                      : banner.kind === "deleted"
+                        ? t("This note was deleted on another device")
+                        : t("The file on disk has been updated")}
                   </div>
                   <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
                     {banner.kind === "conflict"
                       ? t("Autosave is paused. Choose which version to keep.")
-                      : t("Reloading discards unsaved edits.")}
+                      : banner.kind === "deleted"
+                        ? t(
+                            "Autosave is paused so the note is not recreated. Save your edits as a new note or discard them.",
+                          )
+                        : t("Reloading discards unsaved edits.")}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {banner.kind === "conflict" ? (
@@ -603,6 +663,19 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                         </Button>
                         <Button size="sm" variant="ghost" onClick={reloadFromDisk}>
                           {t("Use the version on disk")}
+                        </Button>
+                      </>
+                    ) : banner.kind === "deleted" ? (
+                      <>
+                        <Button size="sm" variant="default" onClick={() => void keepBoth()}>
+                          {t("Save as new note")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => useWorkspace.getState().closeDoc(docId)}
+                        >
+                          {t("Discard")}
                         </Button>
                       </>
                     ) : (

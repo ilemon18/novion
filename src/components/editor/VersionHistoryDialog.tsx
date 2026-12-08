@@ -42,6 +42,41 @@ function relative(ts: number): string {
   return clock(ts).slice(0, 10);
 }
 
+/** `assets/...` refs inside a restored TipTap body. */
+function imageAssetRefs(content: unknown): string[] {
+  const out = new Set<string>();
+  const walk = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    const node = value as Record<string, unknown>;
+    if (node.type === "image" && node.attrs && typeof node.attrs === "object") {
+      const src = (node.attrs as Record<string, unknown>).src;
+      if (typeof src === "string") {
+        const at = src.indexOf("assets/");
+        if (at >= 0) out.add(src.slice(at).split(/[?#]/)[0]);
+      }
+    }
+    for (const child of Object.values(node)) walk(child);
+  };
+  walk(content);
+  return [...out];
+}
+
+/** Best-effort check for broken image references after a version restore. */
+async function countMissingAssets(content: unknown): Promise<number> {
+  const refs = imageAssetRefs(content);
+  if (!refs.length) return 0;
+  try {
+    const names = new Set(await api.listDir("assets"));
+    return refs.filter((rel) => !names.has(rel.slice("assets/".length))).length;
+  } catch {
+    return 0;
+  }
+}
+
 type View = "content" | "diff";
 
 /**
@@ -168,8 +203,16 @@ export function VersionHistoryDialog({ docId, onRestored }: Props) {
     try {
       await saveQueue.flush(key);
       saveQueue.cancel(key);
-      await api.restoreDocVersion(docId, ts);
-      notify(t("Restored to the selected version"), { tone: "success" });
+      const doc = await api.restoreDocVersion(docId, ts);
+      const missing = await countMissingAssets(doc.content);
+      if (missing > 0) {
+        notify(
+          t("Restored the version, but {count} images are missing.", { count: missing }),
+          { tone: "error", timeout: 8000 },
+        );
+      } else {
+        notify(t("Restored to the selected version"), { tone: "success" });
+      }
       onRestored();
       close();
     } catch (err) {

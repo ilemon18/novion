@@ -1879,6 +1879,7 @@ mod tests {
         trash.builtin = Some(crate::models::Builtin::Trash);
         Workspace {
             version: 1,
+            rev: 0,
             updated_at: 0,
             nodes: vec![
                 Node::new(
@@ -1911,6 +1912,7 @@ mod tests {
     fn nested_workspace() -> Workspace {
         Workspace {
             version: 1,
+            rev: 0,
             updated_at: 0,
             nodes: vec![
                 Node::new("f_outer".into(), NodeKind::Folder, "Outer".into(), None, 0),

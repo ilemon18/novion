@@ -98,7 +98,9 @@ impl TextCache {
                 break;
             };
             if let Some(entry) = self.entries.remove(&id) {
-                self.bytes = self.bytes.saturating_sub(entry.text.len() + entry.lower.len());
+                self.bytes = self
+                    .bytes
+                    .saturating_sub(entry.text.len() + entry.lower.len());
             }
         }
     }
@@ -299,7 +301,7 @@ fn parse_updated(value: &str) -> Option<(Option<u64>, Option<u64>)> {
         if let Some((m, d)) = rest.split_once('-') {
             if let (Ok(y), Ok(m), Ok(d)) = (y.parse::<i64>(), m.parse::<i64>(), d.parse::<i64>()) {
                 if (1900..=3000).contains(&y) {
-                    let ms = (days_from_civil(y, m, d) * 86_400) as i64 * 1000;
+                    let ms = (days_from_civil(y, m, d) * 86_400) * 1000;
                     let ms = ms.max(0) as u64;
                     return Some(match op {
                         ">" => (Some(ms), None),
@@ -451,8 +453,8 @@ pub async fn search_docs<R: Runtime>(
         .collect();
 
     // (id, title, text, lowercased text, updatedAt)
-    let mut bodies: Vec<(String, String, Arc<str>, Arc<str>, u64)> =
-        Vec::with_capacity(docs.len());
+    type BodyRow = (String, String, Arc<str>, Arc<str>, u64);
+    let mut bodies: Vec<BodyRow> = Vec::with_capacity(docs.len());
     for node in docs {
         let id = node.id.as_str().to_string();
         // folder filters are answered from the tree alone: no need to read the
@@ -519,7 +521,7 @@ pub async fn search_docs<R: Runtime>(
     // nothing but filters (or nothing at all) -> recent documents
     if q.is_empty() || (q.terms.is_empty() && q.title_terms.is_empty()) {
         let mut recent = bodies;
-        recent.sort_by(|a, b| b.4.cmp(&a.4));
+        recent.sort_by_key(|row| std::cmp::Reverse(row.4));
         recent.truncate(24);
         return Ok(recent
             .into_iter()
@@ -646,7 +648,7 @@ pub async fn search_docs<R: Runtime>(
         ));
     }
 
-    hits.sort_by(|a, b| b.0.cmp(&a.0));
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
     hits.truncate(40);
     Ok(hits.into_iter().map(|(_, hit)| hit).collect())
 }
@@ -684,7 +686,13 @@ mod tests {
         let text: Arc<str> = Arc::from("a".repeat(chunk).as_str());
         let lower = text.clone();
         for i in 0..64 {
-            cache.insert(format!("d_{i}"), 1, chunk as u64, text.clone(), lower.clone());
+            cache.insert(
+                format!("d_{i}"),
+                1,
+                chunk as u64,
+                text.clone(),
+                lower.clone(),
+            );
         }
         assert!(
             cache.bytes <= MAX_CACHE_BYTES,
@@ -769,7 +777,10 @@ mod tests {
         let lower = text.to_lowercase();
         let snippet = snippet_around(&text, &lower, &["关键词".to_string()]);
         assert!(snippet.contains("关键词"), "{snippet}");
-        assert!(snippet.starts_with('…') && snippet.ends_with('…'), "{snippet}");
+        assert!(
+            snippet.starts_with('…') && snippet.ends_with('…'),
+            "{snippet}"
+        );
         // 48 chars before + match + 88 after, plus two ellipses
         assert!(snippet.chars().count() <= 48 + 3 + 88 + 2, "{snippet}");
     }

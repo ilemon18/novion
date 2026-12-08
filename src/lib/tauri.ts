@@ -33,6 +33,8 @@ export interface SearchHit {
 /** What the open document looks like on disk right now. */
 export interface DocStamp {
   mtimeMs: number;
+  /** File size; a same-mtime rewrite with a different size is still a change. */
+  len: number;
   exists: boolean;
 }
 
@@ -40,6 +42,7 @@ export interface DocStamp {
 export interface SavedDoc {
   updatedAt: number;
   mtimeMs: number;
+  len: number;
 }
 
 export interface Backlink {
@@ -94,6 +97,8 @@ export interface SwitchResult {
 
 export interface Workspace {
   version: number;
+  /** Optimistic-concurrency revision; server bumps it on every tree write. */
+  rev: number;
   updatedAt: number;
   nodes: TreeNode[];
 }
@@ -381,6 +386,11 @@ export const api = {
     if (remoteSession) return Promise.reject(remoteUnsupported());
     return invoke<SwitchResult>("set_storage", { target, mode });
   },
+  /** Explicit fallback when iCloud is unavailable; never overwrites iCloud. */
+  useLocalStorage: () => {
+    if (remoteSession) return Promise.reject(remoteUnsupported());
+    return invoke<SwitchResult>("use_local_storage");
+  },
   revealStorageFolder: () => {
     if (remoteSession) return Promise.reject(remoteUnsupported());
     return invoke<void>("reveal_storage_folder");
@@ -396,8 +406,16 @@ export const api = {
    * write with `doc_conflict` when the file moved on since then, so an iCloud
    * copy from another Mac is never silently overwritten.
    */
-  saveDoc: (id: string, title: string, content: unknown, baseMtimeMs?: number, force?: boolean) =>
-    workspaceInvoke<SavedDoc>("save_doc", { id, title, content, baseMtimeMs, force }),
+  saveDoc: (
+    id: string,
+    title: string,
+    content: unknown,
+    baseMtimeMs?: number,
+    baseLen?: number,
+    force?: boolean,
+  ) => workspaceInvoke<SavedDoc>("save_doc", { id, title, content, baseMtimeMs, baseLen, force }),
+  restoreDocBackup: (id: string) =>
+    workspaceInvoke<DocFile>("restore_doc_backup", { id }),
   duplicateDoc: (sourceId: string, title: string, content: unknown) =>
     workspaceInvoke<CreatedDoc>("duplicate_doc", { sourceId, title, content }),
   docStamp: (id: string) => workspaceInvoke<DocStamp>("doc_stamp", { id }),
@@ -622,6 +640,15 @@ export function fileToBase64(file: File | Blob): Promise<string> {
     };
     reader.readAsArrayBuffer(file);
   });
+}
+
+/** Stable backend error code, or null for an unstructured error. */
+export function errorCode(err: unknown): string | null {
+  if (typeof err === "object" && err !== null) {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return null;
 }
 
 export function errorMessage(err: unknown): string {

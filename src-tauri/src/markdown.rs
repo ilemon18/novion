@@ -196,7 +196,9 @@ fn list_md(items: &[Value], indent: usize, prefix: &str, kind: ListKind) -> Stri
             ListKind::Bullet => "- ".to_string(),
             ListKind::Ordered => format!("{}. ", i + 1),
             ListKind::Task => {
-                let checked = attr(item, "checked").and_then(Value::as_bool).unwrap_or(false);
+                let checked = attr(item, "checked")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 format!("- [{}] ", if checked { "x" } else { " " })
             }
         };
@@ -282,7 +284,6 @@ fn unescape_md(text: &str) -> String {
     }
     out
 }
-
 
 /// Callout kinds the editor can produce; anything else degrades to `note`.
 pub fn callout_kind(raw: &str) -> &'static str {
@@ -616,7 +617,9 @@ fn list_html(items: &[Value], prefix: &str, kind: ListKind) -> String {
             }
         }
         if let ListKind::Task = kind {
-            let checked = attr(item, "checked").and_then(Value::as_bool).unwrap_or(false);
+            let checked = attr(item, "checked")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             out.push_str(&format!(
                 "<li><input type=\"checkbox\" disabled{} /> <span>{leading}</span>{body}</li>",
                 if checked { " checked" } else { "" }
@@ -643,7 +646,11 @@ fn table_html(rows: &[Value], prefix: &str) -> String {
                 .map(|block| block_html(block, prefix))
                 .collect();
             let content = inner.trim();
-            let content = if content.is_empty() { "&nbsp;" } else { content };
+            let content = if content.is_empty() {
+                "&nbsp;"
+            } else {
+                content
+            };
             out.push_str(&format!("<{tag}>{content}</{tag}>"));
         }
         out.push_str("</tr>");
@@ -680,7 +687,10 @@ fn block_html(node: &Value, prefix: &str) -> String {
             } else {
                 format!(" class=\"language-{}\"", esc_html(lang))
             };
-            format!("<pre><code{class}>{}</code></pre>", esc_html(&plain_text(kids)))
+            format!(
+                "<pre><code{class}>{}</code></pre>",
+                esc_html(&plain_text(kids))
+            )
         }
         "blockquote" => {
             let inner: String = kids.iter().map(|c| block_html(c, prefix)).collect();
@@ -693,13 +703,11 @@ fn block_html(node: &Value, prefix: &str) -> String {
             esc_html(attr_str(node, "src")),
             esc_html(attr_str(node, "alt"))
         ),
-        "table" => table_html(&kids, prefix),
+        "table" => table_html(kids, prefix),
         "callout" => {
             let kind = callout_kind(attr_str(node, "kind"));
             let inner: String = kids.iter().map(|c| block_html(c, prefix)).collect();
-            format!(
-                "<div class=\"callout callout-{kind}\">{inner}</div>"
-            )
+            format!("<div class=\"callout callout-{kind}\">{inner}</div>")
         }
         "toggle" => {
             let mut iter = kids.iter();
@@ -708,9 +716,7 @@ fn block_html(node: &Value, prefix: &str) -> String {
                 .map(|first| inline_html(children_of(first), prefix))
                 .unwrap_or_default();
             let body: String = iter.map(|c| block_html(c, prefix)).collect();
-            format!(
-                "<details open><summary>{summary}</summary>{body}</details>"
-            )
+            format!("<details open><summary>{summary}</summary>{body}</details>")
         }
         "bookmark" => {
             let url = attr_str(node, "url").trim();
@@ -1037,7 +1043,12 @@ fn list_marker(line: &str) -> Option<(MdListKind, usize, bool, &str)> {
         let mark = body.chars().nth(1).unwrap_or(' ');
         if body.chars().nth(2) == Some(']') && matches!(mark, ' ' | 'x' | 'X') {
             let tail = &body[3..];
-            return Some((MdListKind::Task, indent, mark != ' ', tail.trim_start_matches(' ')));
+            return Some((
+                MdListKind::Task,
+                indent,
+                mark != ' ',
+                tail.trim_start_matches(' '),
+            ));
         }
     }
 
@@ -1062,8 +1073,7 @@ fn is_table_delimiter(line: &str) -> bool {
     if !t.contains('|') {
         return false;
     }
-    t.chars()
-        .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+    t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
         && t.chars().filter(|c| *c == '-').count() >= 1
 }
 
@@ -1213,9 +1223,7 @@ impl Parser {
         let mut body: Vec<String> = Vec::new();
         while let Some(line) = self.peek() {
             let t = line.trim_start();
-            if t.starts_with(&run)
-                && t.chars().take_while(|c| *c == marker).count() >= 3
-            {
+            if t.starts_with(&run) && t.chars().take_while(|c| *c == marker).count() >= 3 {
                 self.pos += 1;
                 break;
             }
@@ -1262,7 +1270,9 @@ impl Parser {
                 break;
             }
             let t = line.trim_start();
-            let Some(rest) = t.strip_prefix('>') else { break };
+            let Some(rest) = t.strip_prefix('>') else {
+                break;
+            };
             let rest = rest.strip_prefix(' ').unwrap_or(rest);
             inner.push(rest.to_string());
             self.pos += 1;
@@ -1289,7 +1299,11 @@ impl Parser {
         }
         match kind {
             Some(kind) if kind.eq_ignore_ascii_case("toggle") => {
-                let label = if summary.is_empty() { "折叠块" } else { &summary };
+                let label = if summary.is_empty() {
+                    "折叠块"
+                } else {
+                    &summary
+                };
                 let title = paragraph_blocks(parse_inline(label));
                 let mut content = title;
                 content.extend(blocks);
@@ -1363,7 +1377,9 @@ impl Parser {
             if line_indent != indent {
                 break;
             }
-            let Some((item_kind, _, checked, body)) = list_marker(line) else { break };
+            let Some((item_kind, _, checked, body)) = list_marker(line) else {
+                break;
+            };
             if item_kind != kind {
                 break;
             }
@@ -1373,8 +1389,7 @@ impl Parser {
 
             // continuation: indented lines, and blank lines that are followed
             // by more indented content (a loose list)
-            loop {
-                let Some(next) = self.peek() else { break };
+            while let Some(next) = self.peek() {
                 if is_blank(next) {
                     let mut look = self.pos + 1;
                     let mut saw_content = false;
@@ -1410,7 +1425,13 @@ impl Parser {
             let body: Vec<String> = content
                 .iter()
                 .enumerate()
-                .map(|(i, l)| if i == 0 { l.clone() } else { strip_indent(l, base) })
+                .map(|(i, l)| {
+                    if i == 0 {
+                        l.clone()
+                    } else {
+                        strip_indent(l, base)
+                    }
+                })
                 .collect();
 
             let mut sub = Parser::new(body);
@@ -1520,7 +1541,8 @@ fn push_text(out: &mut Vec<Value>, text: &str) {
         return;
     }
     if let Some(Value::Object(last)) = out.last_mut() {
-        let plain = last.get("marks").is_none() && last.get("type").and_then(Value::as_str) == Some("text");
+        let plain =
+            last.get("marks").is_none() && last.get("type").and_then(Value::as_str) == Some("text");
         if plain {
             let merged = format!(
                 "{}{}",
@@ -1619,10 +1641,7 @@ fn parse_inline(src: &str) -> Vec<Value> {
             }
             if end < chars.len() && chars[end] == '$' {
                 let latex: String = chars[i + 1..end].iter().collect();
-                if !latex.trim().is_empty()
-                    && !latex.starts_with(' ')
-                    && !latex.ends_with(' ')
-                {
+                if !latex.trim().is_empty() && !latex.starts_with(' ') && !latex.ends_with(' ') {
                     push_text(&mut out, &buf);
                     buf.clear();
                     out.push(json!({
@@ -1694,7 +1713,9 @@ fn parse_inline(src: &str) -> Vec<Value> {
                 if !target.is_empty() {
                     push_text(&mut out, &buf);
                     buf.clear();
-                    if target.to_ascii_lowercase().ends_with(".md") || target.contains('.') && !label.eq_ignore_ascii_case(&target) {
+                    if target.to_ascii_lowercase().ends_with(".md")
+                        || target.contains('.') && !label.eq_ignore_ascii_case(&target)
+                    {
                         // `![[x.png]]`-style embeds keep their file name
                     }
                     out.push(plain_text_node(
@@ -1748,7 +1769,7 @@ fn parse_inline(src: &str) -> Vec<Value> {
 
         // **strong** / __strong__
         if (c == '*' || c == '_') && i + 1 < chars.len() && chars[i + 1] == c {
-            let marker: String = std::iter::repeat(c).take(2).collect();
+            let marker: String = std::iter::repeat_n(c, 2).collect();
             let rest: String = chars[i + 2..].iter().collect();
             if let Some(rel) = find_unescaped(&rest, &marker) {
                 let inner_text: String = rest[..rel].to_string();
@@ -1876,9 +1897,9 @@ fn frontmatter_values(front: &str, keys: &[&str]) -> Vec<String> {
         if t.is_empty() || t.starts_with('#') {
             continue;
         }
-        let matches_key = keys.iter().any(|k| {
-            t.to_ascii_lowercase().starts_with(&format!("{k}:"))
-        });
+        let matches_key = keys
+            .iter()
+            .any(|k| t.to_ascii_lowercase().starts_with(&format!("{k}:")));
         if matches_key {
             collecting = true;
             key_indent = indent;
@@ -1906,7 +1927,14 @@ fn split_yaml_list(value: &str) -> Vec<String> {
         return Vec::new();
     }
     v.split(',')
-        .map(|item| item.trim().trim_matches('"').trim_matches('\'').trim_start_matches('#').trim().to_string())
+        .map(|item| {
+            item.trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .trim_start_matches('#')
+                .trim()
+                .to_string()
+        })
         .filter(|item| !item.is_empty())
         .collect()
 }
@@ -1950,8 +1978,15 @@ pub fn parse_markdown(text: &str) -> ParsedMarkdown {
 
 /// Rewrites `novion://docname/<name>` links into `novion://doc/<id>`.
 /// `lookup` maps a lowercased document name (and file stem) to a document id.
-pub fn resolve_wiki_links(content: &mut Value, lookup: &std::collections::HashMap<String, String>) -> bool {
-    fn walk(node: &mut Value, lookup: &std::collections::HashMap<String, String>, changed: &mut bool) {
+pub fn resolve_wiki_links(
+    content: &mut Value,
+    lookup: &std::collections::HashMap<String, String>,
+) -> bool {
+    fn walk(
+        node: &mut Value,
+        lookup: &std::collections::HashMap<String, String>,
+        changed: &mut bool,
+    ) {
         match node {
             Value::Array(items) => {
                 for item in items.iter_mut() {
@@ -1961,13 +1996,20 @@ pub fn resolve_wiki_links(content: &mut Value, lookup: &std::collections::HashMa
             Value::Object(map) => {
                 if let Some(marks) = map.get_mut("marks").and_then(Value::as_array_mut) {
                     for mark in marks.iter_mut() {
-                        let Some(attrs) = mark.get_mut("attrs").and_then(Value::as_object_mut) else {
+                        let Some(attrs) = mark.get_mut("attrs").and_then(Value::as_object_mut)
+                        else {
                             continue;
                         };
-                        let Some(href) = attrs.get("href").and_then(Value::as_str).map(str::to_string) else {
+                        let Some(href) = attrs
+                            .get("href")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                        else {
                             continue;
                         };
-                        let Some(name) = href.strip_prefix(WIKI_PREFIX) else { continue };
+                        let Some(name) = href.strip_prefix(WIKI_PREFIX) else {
+                            continue;
+                        };
                         let key = name.to_lowercase();
                         if let Some(id) = lookup.get(&key) {
                             attrs.insert("href".into(), Value::String(format!("{DOC_PREFIX}{id}")));
@@ -2025,11 +2067,14 @@ pub fn collect_local_images(content: &Value) -> Vec<(String, String)> {
 /// Replaces the `src` of every image node using `map` (old src → new src).
 pub fn rewrite_image_srcs(content: &mut Value, map: &std::collections::HashMap<String, String>) {
     match content {
-        Value::Array(items) => items.iter_mut().for_each(|item| rewrite_image_srcs(item, map)),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| rewrite_image_srcs(item, map)),
         Value::Object(obj) => {
             if obj.get("type").and_then(Value::as_str) == Some("image") {
                 if let Some(attrs) = obj.get_mut("attrs").and_then(Value::as_object_mut) {
-                    if let Some(src) = attrs.get("src").and_then(Value::as_str).map(str::to_string) {
+                    if let Some(src) = attrs.get("src").and_then(Value::as_str).map(str::to_string)
+                    {
                         if let Some(next) = map.get(&src) {
                             attrs.insert("src".into(), Value::String(next.clone()));
                         }
@@ -2090,7 +2135,10 @@ mod tests {
     fn markdown_covers_every_block_type() {
         let md = to_markdown(&doc(), "");
         assert!(md.starts_with("## 标题\n\n"), "{md}");
-        assert!(md.contains("普通 **加粗** 与 `a*b`[链接](https://example.com)"), "{md}");
+        assert!(
+            md.contains("普通 **加粗** 与 `a*b`[链接](https://example.com)"),
+            "{md}"
+        );
         assert!(md.contains("- 一项\n  - 子项"), "{md}");
         assert!(md.contains("- [x] 做完的\n- [ ] 没做的"), "{md}");
         assert!(md.contains("```ts\nconst a = 1\n```"), "{md}");
@@ -2140,7 +2188,10 @@ mod tests {
 
     fn blocks(md: &str) -> Vec<Value> {
         let parsed = parse_markdown(md);
-        parsed.content["content"].as_array().cloned().unwrap_or_default()
+        parsed.content["content"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn kinds(md: &str) -> Vec<String> {
@@ -2170,7 +2221,12 @@ mod tests {
         let first = &list["content"][0];
         assert_eq!(first["content"][0]["content"][0]["text"], "一");
         let nested = &first["content"][1];
-        assert_eq!(nested["type"], "bulletList", "{}", serde_json::to_string(list).unwrap());
+        assert_eq!(
+            nested["type"],
+            "bulletList",
+            "{}",
+            serde_json::to_string(list).unwrap()
+        );
 
         let tasks = &blocks(md)[1];
         assert_eq!(tasks["type"], "taskList");

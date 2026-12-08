@@ -119,11 +119,19 @@ fn cache_key(paths: &Paths, doc_id: &str) -> String {
 /// in-memory value is reused (and kept in sync by [`snapshot`]).
 async fn newest_ts(paths: &Paths, doc_id: &str) -> u64 {
     let key = cache_key(paths, doc_id);
-    if let Some(ts) = newest_cache().lock().ok().and_then(|map| map.get(&key).copied()) {
+    if let Some(ts) = newest_cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&key).copied())
+    {
         return ts;
     }
     let ts = match paths.history_doc_dir(doc_id) {
-        Ok(dir) => list_files(&dir).await.last().map(|(ts, _)| *ts).unwrap_or(0),
+        Ok(dir) => list_files(&dir)
+            .await
+            .last()
+            .map(|(ts, _)| *ts)
+            .unwrap_or(0),
         Err(_) => 0,
     };
     if let Ok(mut map) = newest_cache().lock() {
@@ -265,7 +273,7 @@ pub async fn list_doc_versions<R: Runtime>(
             preview: preview_from(&text),
         });
     }
-    out.sort_by(|a, b| b.ts.cmp(&a.ts));
+    out.sort_by_key(|version| std::cmp::Reverse(version.ts));
     Ok(out)
 }
 
@@ -314,7 +322,11 @@ pub async fn create_doc_version<R: Runtime>(
     snapshot(&paths, &doc, true, crate::config::history_limit(&app)).await?;
 
     let dir = paths.history_doc_dir(&id)?;
-    let ts = list_files(&dir).await.last().map(|(ts, _)| *ts).unwrap_or(0);
+    let ts = list_files(&dir)
+        .await
+        .last()
+        .map(|(ts, _)| *ts)
+        .unwrap_or(0);
     let bytes = tokio::fs::metadata(dir.join(format!("{ts}.json")))
         .await
         .map(|m| m.len())
@@ -341,7 +353,20 @@ pub async fn restore_doc_version<R: Runtime>(
     let version = read_version(&paths, &id, ts).await?;
     let file = paths.doc_file(&id)?;
     let current = if tokio::fs::try_exists(&file).await.unwrap_or(false) {
-        read_json::<DocFile>(&file).await.ok()
+        match read_json::<DocFile>(&file).await {
+            Ok(doc) => Some(doc),
+            Err(err) => {
+                // Keep the unreadable body for inspection; the user explicitly
+                // asked to restore a version, so replacing it is intended.
+                let parked = paths.corrupt_path(&file);
+                let _ = tokio::fs::rename(&file, &parked).await;
+                eprintln!(
+                    "[novion] restoring over corrupt document {id} (parked at {}): {err}",
+                    parked.display()
+                );
+                None
+            }
+        }
     } else {
         None
     };
@@ -367,6 +392,20 @@ pub async fn restore_doc_version<R: Runtime>(
         content: version.content,
     };
     write_json_atomic(&file, &doc).await?;
+    // Snapshots do not duplicate image bytes, so bring back anything that was
+    // retired from assets/ after this version was written.
+    let refs = crate::assets::collect_asset_refs(&doc.content);
+    let restored = if refs.is_empty() {
+        0
+    } else {
+        crate::assets::restore_assets(&paths, &refs).await
+    };
+    if restored < refs.len() {
+        eprintln!(
+            "[novion] restored {restored}/{} assets for version {ts} of {id}",
+            refs.len()
+        );
+    }
     Ok(doc)
 }
 

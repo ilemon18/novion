@@ -150,6 +150,23 @@ in `src-tauri/Info.plist`; Windows asks for a private-network firewall exception
 the first time sharing starts. Identity and config files live in the application
 config directory (`sharing.json`, `remote.json`, and `remote-identity/`).
 
+## Data safety
+
+- `workspace.json` carries a monotonic `rev`; every tree write compares it with
+  the file on disk and returns `workspace_conflict` instead of overwriting a
+  newer tree. `workspace.json.bak` is the previous good tree and is used when
+  the main file cannot be parsed.
+- Document saves carry `(mtime, len)` stamps. A missing file with a nonzero base
+  is `doc_deleted` (it is not recreated); a changed stamp is `doc_conflict`.
+  `docs/<id>.json.bak` is the previous good body and `doc_corrupt` opens the
+  recovery panel instead of an empty editor.
+- Images removed from a note move to `assets/.trash/<timestamp>/` for seven
+  days. Reference scanning includes `docs/` and `history/`, so restoring a
+  version can bring its images back. A full workspace backup includes
+  `history/` and skips `assets/.trash/`.
+- If iCloud is selected but unavailable, the app fails closed with
+  `storage_unavailable`; **Use local storage** is an explicit, separate choice.
+
 ## Tests
 
 ```bash
@@ -158,7 +175,7 @@ pnpm check:i18n    # every t() string has a translation row
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-CI runs the frontend and Rust suites on both Ubuntu and Windows.
+CI runs the frontend and Rust suites on Ubuntu, Windows and macOS; the Linux job also enforces `cargo fmt --check` and `cargo clippy --lib -- -D warnings`.
 
 ## Tech stack
 

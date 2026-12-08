@@ -488,9 +488,9 @@ pub async fn share_new_pairing_code(
 ) -> AppResult<(String, u64)> {
     {
         let slot = state.inner.running.lock().await;
-        if !slot
+        if slot
             .as_ref()
-            .is_some_and(|running| !running.task.inner().is_finished())
+            .is_none_or(|running| running.task.inner().is_finished())
         {
             return Err(AppError::invalid("请先开启共享"));
         }

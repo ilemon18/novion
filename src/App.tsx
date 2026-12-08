@@ -1,10 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { CheckCircle2, Info, PanelLeft, TriangleAlert, X } from "lucide-react";
 import { Sidebar } from "@/components/sidebar/Sidebar";
 import { EmptyState } from "@/components/EmptyState";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RemoteBadge } from "@/components/RemoteBadge";
+import { StorageUnavailable } from "@/components/StorageUnavailable";
 import { SearchDialog } from "@/components/SearchDialog";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Button } from "@/components/ui/button";
@@ -21,7 +23,8 @@ import { installLongPressWindowDrag } from "@/lib/window-drag";
 import { formatShortcut, isWindows } from "@/lib/platform";
 import { isTypingTarget, matchBinding } from "@/lib/keybindings";
 import { closeActiveTab } from "@/lib/tab-actions";
-import { api } from "@/lib/tauri";
+import { api, errorMessage } from "@/lib/tauri";
+import { saveQueue } from "@/lib/save-scheduler";
 import { t, useT } from "@/i18n";
 
 // the editor (tiptap) is a separate chunk; the shell paints first
@@ -53,6 +56,8 @@ export default function App() {
   const sidebarOpen = useUi((s) => s.sidebarOpen);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const rootPath = useWorkspace((s) => s.rootPath);
+  const fatal = useWorkspace((s) => s.fatal);
+  const notify = useUi((s) => s.notify);
   const remoteConnected = useRemote((s) => !!s.status?.connected);
 
   const booted = useRef(false);
@@ -216,10 +221,45 @@ export default function App() {
   // on every workspace write
   const hasDocs = useWorkspace((s) => Object.keys(s.nodes).length > 0);
 
+  // Flush pending autosaves before the window disappears. If a write cannot
+  // finish, keep the window open so the user can retry instead of losing the
+  // last edit silently.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWindow()
+      .onCloseRequested(async (event) => {
+        if (!saveQueue.hasPending()) return;
+        event.preventDefault();
+        try {
+          await Promise.race([
+            saveQueue.flushAll(),
+            new Promise((_, reject) =>
+              window.setTimeout(() => reject(new Error("save flush timed out")), 2000),
+            ),
+          ]);
+          await getCurrentWindow().destroy();
+        } catch (err) {
+          notify(errorMessage(err), { tone: "error", timeout: 7000 });
+        }
+      })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {
+        // A plain browser preview has no Tauri window bridge.
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [notify]);
+
   return (
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
       <div className="flex h-full w-full overflow-hidden bg-background">
-        {sidebarOpen && <Sidebar />}
+        {sidebarOpen && !fatal && <Sidebar />}
         <main className="relative flex min-w-0 flex-1 flex-col">
           {remoteConnected && !selectedDocId && (
             <div className="absolute right-3 top-[7px] z-30" data-no-window-drag>
@@ -253,7 +293,9 @@ export default function App() {
               </Tooltip>
             </div>
           )}
-          {!ready ? (
+          {fatal ? (
+            <StorageUnavailable />
+          ) : !ready ? (
             <div className="mx-auto w-full max-w-[860px] space-y-3 px-8 pt-[42px]">
               <Skeleton className="h-8 w-56" />
               <Skeleton className="h-4 w-[70%]" />

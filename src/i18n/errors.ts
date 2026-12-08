@@ -11,6 +11,16 @@ export const ERROR_MESSAGES: Record<string, string> = {
   invalid_argument: "That request was not valid.",
   doc_conflict:
     "This note changed on disk, possibly on another Mac. Saving was paused so the other version is not overwritten.",
+  doc_deleted:
+    "This note was deleted on another device. It will not be recreated automatically.",
+  doc_corrupt:
+    "This note's file cannot be read. Restore the previous backup or a version from history.",
+  workspace_conflict:
+    "The workspace changed on another device. It was refreshed; please try again.",
+  workspace_corrupt:
+    "The workspace file cannot be read. Restore it from the backup before making more changes.",
+  storage_unavailable:
+    "The selected storage location is not available right now.",
   asset_scope: "That file lives outside the workspace.",
   no_config_dir: "The application support folder could not be located.",
   no_home_dir: "The home folder could not be located.",

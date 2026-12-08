@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -77,7 +76,7 @@ async fn asset(
         .to_string();
     match response.bytes().await {
         Ok(bytes) => {
-            let mut response = (StatusCode::OK, Bytes::from(bytes)).into_response();
+            let mut response = (StatusCode::OK, bytes).into_response();
             if let Ok(value) = HeaderValue::from_str(&content_type) {
                 response.headers_mut().insert(header::CONTENT_TYPE, value);
             }

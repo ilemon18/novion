@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::config::{self, Storage};
+use crate::config::Storage;
 use crate::error::{AppError, AppResult};
+use crate::models::now_ms;
 
 pub struct Paths {
     pub root: PathBuf,
@@ -13,8 +14,9 @@ pub struct Paths {
 /// folder every Mac signed into the same Apple ID syncs.
 ///
 /// macOS only: on other systems this path never exists, `icloud_available`
-/// reports false and the workspace silently stays local (the UI hides the
-/// switch entirely, see `StorageState::icloud_supported`).
+/// reports false and the UI hides the iCloud switch entirely (see
+/// `StorageState::icloud_supported`). Selecting iCloud while it is unavailable
+/// is an explicit error, never a silent local fallback.
 pub const ICLOUD_REL: &str = "Library/Mobile Documents/com~apple~CloudDocs/Novion";
 
 pub fn document_dir<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
@@ -56,21 +58,35 @@ pub fn icloud_available<R: Runtime>(app: &AppHandle<R>) -> bool {
     }
 }
 
-/// The directory every command reads and writes.
+/// Chooses the active root without silently changing the user's storage choice.
 ///
-/// Falls back to the local folder when iCloud was selected but is no longer
-/// reachable, so the app keeps working instead of erroring on every action.
-pub fn workspace_root<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
-    match config::current(app) {
-        Storage::Local => local_root(app),
-        Storage::Icloud => {
-            if icloud_available(app) {
-                icloud_root(app)
-            } else {
-                local_root(app)
-            }
-        }
+/// Selecting iCloud and then losing it must never fall back to the local folder:
+/// that would create a second workspace and later look like data loss. The UI
+/// offers an explicit "use local storage" action instead.
+pub fn resolve_workspace_root(
+    storage: Storage,
+    local: PathBuf,
+    icloud: PathBuf,
+    icloud_available: bool,
+) -> AppResult<PathBuf> {
+    match storage {
+        Storage::Local => Ok(local),
+        Storage::Icloud if icloud_available => Ok(icloud),
+        Storage::Icloud => Err(AppError::new(
+            "storage_unavailable",
+            "iCloud Drive is not available right now.",
+        )),
     }
+}
+
+/// The directory every command reads and writes.
+pub fn workspace_root<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
+    resolve_workspace_root(
+        crate::config::current(app),
+        local_root(app)?,
+        icloud_root(app)?,
+        icloud_available(app),
+    )
 }
 
 impl Paths {
@@ -91,6 +107,12 @@ impl Paths {
         self.root.join("workspace.json")
     }
 
+    /// Last known-good `workspace.json`, restored when the main file is
+    /// unreadable (an interrupted iCloud download, for example).
+    pub fn workspace_backup_file(&self) -> PathBuf {
+        self.root.join("workspace.json.bak")
+    }
+
     pub fn docs_dir(&self) -> PathBuf {
         self.root.join("docs")
     }
@@ -99,10 +121,32 @@ impl Paths {
         self.root.join("assets")
     }
 
+    /// Delayed-deletion area for assets. Images removed from a note spend a few
+    /// days here so undo and version-history restore can still bring them back.
+    pub fn asset_trash_dir(&self) -> PathBuf {
+        self.assets_dir().join(".trash")
+    }
+
     /// `docs/<id>.json` — the id is validated so it can never escape `docs/`.
     pub fn doc_file(&self, id: &str) -> AppResult<PathBuf> {
         validate_id(id)?;
         Ok(self.docs_dir().join(format!("{id}.json")))
+    }
+
+    /// Previous good body of one document; the recovery panel restores it when
+    /// the main file is corrupt.
+    pub fn doc_backup_file(&self, id: &str) -> AppResult<PathBuf> {
+        validate_id(id)?;
+        Ok(self.docs_dir().join(format!("{id}.json.bak")))
+    }
+
+    /// Where a corrupt file is parked instead of being deleted or overwritten.
+    pub fn corrupt_path(&self, path: &Path) -> PathBuf {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "corrupt.json".to_string());
+        path.with_file_name(format!("{name}.corrupt-{}", now_ms()))
     }
 
     /// `history/<docId>/` — one rolling snapshot file per version.
@@ -168,4 +212,53 @@ pub fn extension_of(name_hint: &str) -> String {
 
 pub fn to_display(path: &Path) -> String {
     path.to_string_lossy().to_string()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn roots() -> (PathBuf, PathBuf) {
+        (
+            PathBuf::from("/local/Novion"),
+            PathBuf::from("/icloud/Novion"),
+        )
+    }
+
+    #[test]
+    fn local_storage_never_depends_on_icloud() {
+        let (local, icloud) = roots();
+        assert_eq!(
+            resolve_workspace_root(Storage::Local, local.clone(), icloud, false).unwrap(),
+            local
+        );
+    }
+
+    #[test]
+    fn icloud_storage_uses_icloud_when_available() {
+        let (local, icloud) = roots();
+        assert_eq!(
+            resolve_workspace_root(Storage::Icloud, local, icloud.clone(), true).unwrap(),
+            icloud
+        );
+    }
+
+    #[test]
+    fn missing_icloud_is_an_error_instead_of_a_silent_local_fallback() {
+        let (local, icloud) = roots();
+        let err = resolve_workspace_root(Storage::Icloud, local, icloud, false).unwrap_err();
+        assert_eq!(err.code, "storage_unavailable");
+    }
+
+    #[test]
+    fn corrupt_files_are_parked_next_to_the_original() {
+        let paths = Paths::new(PathBuf::from("/workspace"));
+        let file = paths.workspace_file();
+        let parked = paths.corrupt_path(&file);
+        assert_eq!(parked.parent(), file.parent());
+        assert!(parked
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("workspace.json.corrupt-"));
+    }
 }

@@ -94,9 +94,15 @@ async fn ready(root: &Path) -> bool {
 pub async fn get_storage_state<R: Runtime>(app: AppHandle<R>) -> AppResult<StorageState> {
     let local = local_root(&app)?;
     let icloud = icloud_root(&app)?;
-    let active = crate::paths::workspace_root(&app)?;
+    let storage = config::current(&app);
+    // Report the selected root even when it is unavailable, so the settings
+    // page can explain the problem instead of failing to load.
+    let active = match storage {
+        Storage::Local => local.clone(),
+        Storage::Icloud => icloud.clone(),
+    };
     Ok(StorageState {
-        storage: config::current(&app),
+        storage,
         active_root: active.to_string_lossy().to_string(),
         local_root: local.to_string_lossy().to_string(),
         icloud_root: icloud.to_string_lossy().to_string(),
@@ -124,7 +130,12 @@ pub fn copy_tree<'a>(
         let mut dir = match tokio::fs::read_dir(from).await {
             Ok(dir) => dir,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(AppError::io(&format!("读取目录 {} 失败", from.display()), e)),
+            Err(e) => {
+                return Err(AppError::io(
+                    &format!("读取目录 {} 失败", from.display()),
+                    e,
+                ))
+            }
         };
         let mut written = 0;
         while let Some(entry) = dir
@@ -134,7 +145,9 @@ pub fn copy_tree<'a>(
         {
             let name = entry.file_name();
             let name_str = name.to_string_lossy().to_string();
-            if name_str.starts_with('.') || name_str.ends_with(".icloud") || name_str.ends_with(".tmp")
+            if name_str.starts_with('.')
+                || name_str.ends_with(".icloud")
+                || name_str.ends_with(".tmp")
             {
                 continue;
             }
@@ -368,7 +381,11 @@ fn docs_differ(a: &DocFile, b: &DocFile) -> bool {
 }
 
 /// Unions the source workspace into the target one.
-async fn merge_into<R: Runtime>(app: &AppHandle<R>, from: &Paths, to: &Paths) -> AppResult<SwitchStats> {
+async fn merge_into<R: Runtime>(
+    app: &AppHandle<R>,
+    from: &Paths,
+    to: &Paths,
+) -> AppResult<SwitchStats> {
     let src_ws = workspace::load(from).await?;
     let mut dst_ws = workspace::load(to).await?;
     let mut stats = SwitchStats::default();
@@ -421,9 +438,7 @@ async fn merge_into<R: Runtime>(app: &AppHandle<R>, from: &Paths, to: &Paths) ->
                 stats.docs_copied += 1;
             }
             Some(existing) => {
-                let dst_doc = read_json::<DocFile>(&to.doc_file(&existing.id)?)
-                    .await
-                    .ok();
+                let dst_doc = read_json::<DocFile>(&to.doc_file(&existing.id)?).await.ok();
                 let target_newer = match &dst_doc {
                     Some(other) => {
                         existing.updated_at >= node.updated_at
@@ -439,7 +454,10 @@ async fn merge_into<R: Runtime>(app: &AppHandle<R>, from: &Paths, to: &Paths) ->
                         target.updated_at = node.updated_at.max(existing.updated_at);
                     }
                     stats.docs_merged += 1;
-                } else if dst_doc.as_ref().is_some_and(|other| docs_differ(&src_doc, other)) {
+                } else if dst_doc
+                    .as_ref()
+                    .is_some_and(|other| docs_differ(&src_doc, other))
+                {
                     let new_id = format!("d_{}", crate::paths::short_id());
                     let title = unique_name(&dst_ws.nodes, &node.name);
                     let mut copy = Node::new(
@@ -451,8 +469,15 @@ async fn merge_into<R: Runtime>(app: &AppHandle<R>, from: &Paths, to: &Paths) ->
                     );
                     copy.created_at = node.created_at;
                     dst_ws.nodes.push(copy);
-                    copy_doc_with_assets(from, to, &src_doc, Some(&new_id), Some(&title), &mut stats)
-                        .await?;
+                    copy_doc_with_assets(
+                        from,
+                        to,
+                        &src_doc,
+                        Some(&new_id),
+                        Some(&title),
+                        &mut stats,
+                    )
+                    .await?;
                     stats.copies_renamed += 1;
                 }
             }
@@ -461,7 +486,7 @@ async fn merge_into<R: Runtime>(app: &AppHandle<R>, from: &Paths, to: &Paths) ->
     }
 
     dst_ws.updated_at = now_ms();
-    workspace::save(to, &dst_ws).await?;
+    workspace::save(to, &mut dst_ws).await?;
     Ok(stats)
 }
 
@@ -493,7 +518,7 @@ pub async fn set_storage<R: Runtime>(
         paths.ensure_dirs().await?;
         let mut ws = workspace::load(&paths).await?;
         if workspace::ensure_builtin(&mut ws) {
-            workspace::save(&paths, &ws).await?;
+            workspace::save(&paths, &mut ws).await?;
         }
         return Ok(SwitchResult {
             storage: target,
@@ -557,7 +582,7 @@ pub async fn set_storage<R: Runtime>(
     // the system folders); make sure the switched-to tree is usable
     let mut ws = workspace::load(&to).await?;
     if workspace::ensure_builtin(&mut ws) {
-        workspace::save(&to, &ws).await?;
+        workspace::save(&to, &mut ws).await?;
     }
     Ok(SwitchResult {
         storage: target,
@@ -567,16 +592,42 @@ pub async fn set_storage<R: Runtime>(
     })
 }
 
+/// Explicit escape hatch when iCloud is selected but unavailable: switch the
+/// preference to the local folder and open it without touching the missing
+/// iCloud copy. This is deliberate, not a silent fallback.
+#[tauri::command]
+pub async fn use_local_storage<R: Runtime>(app: AppHandle<R>) -> AppResult<SwitchResult> {
+    let local = local_root(&app)?;
+    let paths = Paths::new(local.clone());
+    paths.ensure_dirs().await?;
+    config::set(&app, Storage::Local)?;
+    app.asset_protocol_scope()
+        .allow_directory(&local, true)
+        .map_err(|e| AppError::new("asset_scope", format!("放行资源目录失败：{e}")))?;
+    // Use the normal first-run path: an empty local folder gets the welcome note
+    // instead of an unusable blank workspace.
+    let ws = workspace::ensure_workspace(app.clone(), None).await?;
+    Ok(SwitchResult {
+        storage: Storage::Local,
+        root: local.to_string_lossy().to_string(),
+        workspace: ws,
+        stats: SwitchStats::default(),
+    })
+}
+
 #[tauri::command]
 pub async fn reveal_storage_folder<R: Runtime>(app: AppHandle<R>) -> AppResult<()> {
-    let root = crate::paths::workspace_root(&app)?;
+    let root = match config::current(&app) {
+        Storage::Local => local_root(&app)?,
+        Storage::Icloud => icloud_root(&app)?,
+    };
     let path = if root.exists() {
         root
     } else {
         root.parent().map(|p| p.to_path_buf()).unwrap_or(root)
     };
     // `open_path` opens the folder itself (Finder window / Explorer window),
-  // which is what "show the data folder" used to do with `open <dir>`.
+    // which is what "show the data folder" used to do with `open <dir>`.
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| AppError::wrap("打开数据目录失败", e))?;

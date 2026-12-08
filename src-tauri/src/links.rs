@@ -101,7 +101,9 @@ impl Cache {
         );
         self.order.push_back(id);
         while self.bytes > MAX_CACHE_BYTES {
-            let Some(evicted) = self.order.pop_front() else { break };
+            let Some(evicted) = self.order.pop_front() else {
+                break;
+            };
             if let Some(old) = self.entries.remove(&evicted) {
                 self.bytes = self.bytes.saturating_sub(entry_size(&old));
             }
@@ -232,8 +234,12 @@ pub async fn backlinks_doc<R: Runtime>(app: AppHandle<R>, id: String) -> AppResu
         if *doc_id == id {
             continue;
         }
-        let Ok(file) = paths.doc_file(doc_id) else { continue };
-        let Ok(meta) = tokio::fs::metadata(&file).await else { continue };
+        let Ok(file) = paths.doc_file(doc_id) else {
+            continue;
+        };
+        let Ok(meta) = tokio::fs::metadata(&file).await else {
+            continue;
+        };
         let mtime = meta
             .modified()
             .ok()
@@ -242,19 +248,17 @@ pub async fn backlinks_doc<R: Runtime>(app: AppHandle<R>, id: String) -> AppResu
             .unwrap_or(0);
         let len = meta.len();
 
-        let snippet = match cache().lock().ok().and_then(|c| c.probe(doc_id, mtime, len, &id)) {
+        let snippet = match cache()
+            .lock()
+            .ok()
+            .and_then(|c| c.probe(doc_id, mtime, len, &id))
+        {
             Some(found) => found,
             None => {
                 let raw = tokio::fs::read_to_string(&file).await.unwrap_or_default();
                 let (targets, snippets) = scan_links(&raw);
                 if let Ok(mut guard) = cache().lock() {
-                    guard.insert(
-                        doc_id.to_string(),
-                        mtime,
-                        len,
-                        targets,
-                        snippets.clone(),
-                    );
+                    guard.insert(doc_id.to_string(), mtime, len, targets, snippets.clone());
                 }
                 snippets.get(&id).cloned()
             }
@@ -269,7 +273,7 @@ pub async fn backlinks_doc<R: Runtime>(app: AppHandle<R>, id: String) -> AppResu
         }
     }
 
-    out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    out.sort_by_key(|a| a.title.to_lowercase());
     Ok(out)
 }
 

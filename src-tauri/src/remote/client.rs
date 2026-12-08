@@ -176,8 +176,14 @@ mod tests {
 
     #[test]
     fn host_addresses_are_normalised_to_tls() {
-        assert_eq!(base_url("192.168.1.20", 39262), "https://192.168.1.20:39262/");
-        assert_eq!(base_url("http://192.168.1.20:39262", 39262), "https://192.168.1.20:39262/");
+        assert_eq!(
+            base_url("192.168.1.20", 39262),
+            "https://192.168.1.20:39262/"
+        );
+        assert_eq!(
+            base_url("http://192.168.1.20:39262", 39262),
+            "https://192.168.1.20:39262/"
+        );
         assert_eq!(base_url("fe80::1", 39262), "https://[fe80::1]:39262/");
     }
 }

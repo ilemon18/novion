@@ -42,7 +42,13 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn new(id: String, kind: NodeKind, name: String, parent_id: Option<String>, order: i64) -> Self {
+    pub fn new(
+        id: String,
+        kind: NodeKind,
+        name: String,
+        parent_id: Option<String>,
+        order: i64,
+    ) -> Self {
         let now = now_ms();
         Self {
             id,
@@ -67,6 +73,11 @@ impl Node {
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     pub version: u32,
+    /// Monotonic revision written by [`crate::workspace::save`]. Two devices
+    /// editing the same `workspace.json` compare this before replacing it, so a
+    /// stale tree can never overwrite a newer one. Older files default to 0.
+    #[serde(default)]
+    pub rev: u64,
     pub updated_at: u64,
     pub nodes: Vec<Node>,
 }
@@ -75,6 +86,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             version: 1,
+            rev: 0,
             updated_at: now_ms(),
             nodes: Vec::new(),
         }

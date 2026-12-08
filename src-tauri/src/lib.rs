@@ -7,6 +7,7 @@ mod error;
 mod export;
 mod history;
 mod import;
+mod links;
 mod markdown;
 mod mcp;
 #[cfg(target_os = "macos")]
@@ -16,7 +17,6 @@ mod notion;
 mod notion_blocks;
 mod notion_sync;
 mod paths;
-mod links;
 mod remote;
 mod search;
 mod storage;
@@ -33,6 +33,12 @@ pub fn run() {
         // `opener` replaces the old `open` shell calls (macOS-only) and
         // `dialog` replaces the AppleScript folder picker, so links, reveal and
         // import all work on Windows too.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -53,6 +59,7 @@ pub fn run() {
             workspace::restore_workspace,
             docs::read_doc,
             docs::save_doc,
+            docs::restore_doc_backup,
             docs::duplicate_doc,
             docs::doc_stamp,
             docs::workspace_stamp,
@@ -60,6 +67,7 @@ pub fn run() {
             links::backlinks_doc,
             storage::get_storage_state,
             storage::set_storage,
+            storage::use_local_storage,
             storage::reveal_storage_folder,
             assets::save_asset,
             assets::delete_asset,
@@ -134,6 +142,15 @@ pub fn run() {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
+            // Delayed-deletion assets are cheap to keep for a week but should
+            // not accumulate forever.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(root) = crate::paths::workspace_root(&handle) {
+                    let paths = crate::paths::Paths::new(root);
+                    crate::assets::purge_asset_trash(&paths, 7).await;
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

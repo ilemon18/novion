@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   api,
+  errorCode,
   errorMessage,
   type NodeKind,
   type TreeNode,
@@ -14,6 +15,7 @@ import {
   writeSession,
   type SessionMemory,
 } from "@/lib/session-state";
+import { t } from "@/i18n";
 import { useUi } from "@/store/ui";
 import { useTabs } from "@/store/tabs";
 
@@ -48,15 +50,22 @@ export interface WorkspaceState {
    */
   undoStack: Workspace[];
   redoStack: Workspace[];
+  /** Optimistic-concurrency revision of the tree currently on screen. */
+  rev: number;
   busy: boolean;
   error: string | null;
+  /** Blocking workspace failure, e.g. selected iCloud storage is unavailable. */
+  fatal: { code: string; message: string } | null;
 
   init: () => Promise<void>;
   apply: (ws: Workspace) => void;
   /** Full re-index after the workspace root changed (storage switch). */
   adopt: (ws: Workspace, root: string) => void;
   setError: (msg: string | null) => void;
+  clearFatal: () => void;
   select: (id: string | null) => void;
+  /** Closes the open document/tab without touching the file. */
+  closeDoc: (id: string) => void;
   /** Expands every ancestor of `id` then selects it (search jumps). */
   reveal: (id: string) => void;
   /** Expands a folder (and its ancestors) and asks the sidebar to scroll to it. */
@@ -90,7 +99,12 @@ const HISTORY_LIMIT = 30;
 
 /** The live tree shaped exactly like `workspace.json`. */
 function workspaceOf(state: WorkspaceState): Workspace {
-  return { version: 1, updatedAt: Date.now(), nodes: Object.values(state.nodes) };
+  return {
+    version: 1,
+    rev: state.rev,
+    updatedAt: Date.now(),
+    nodes: Object.values(state.nodes),
+  };
 }
 
 function pushHistory(stack: Workspace[], snapshot: Workspace): Workspace[] {
@@ -265,6 +279,32 @@ function loadTabs(rootPath: string, selectedId: string | null, nodes: Record<str
   rememberTab(selectedId, nodes);
 }
 
+/** The tree changed on another device; refresh instead of overwriting it. */
+async function refreshAfterWorkspaceConflict() {
+  try {
+    const ws = await api.ensure();
+    useWorkspace.getState().apply(ws);
+    useUi.getState().notify(
+      t("Workspace changed on another device. Refreshed; please try again."),
+      { tone: "info" },
+    );
+  } catch (err) {
+    useWorkspace.getState().setError(errorMessage(err));
+  }
+}
+
+/** Handles a tree mutation error, refreshing on an optimistic-concurrency clash. */
+async function reportTreeError(
+  err: unknown,
+  set: (partial: Partial<WorkspaceState>) => void,
+) {
+  if (errorCode(err) === "workspace_conflict") {
+    await refreshAfterWorkspaceConflict();
+    return;
+  }
+  set({ error: errorMessage(err) });
+}
+
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
   ready: false,
   rootPath: "",
@@ -277,8 +317,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   memory: EMPTY_SESSION,
   undoStack: [],
   redoStack: [],
+  rev: 0,
   busy: false,
   error: null,
+  fatal: null,
 
   init: async () => {
     try {
@@ -307,11 +349,17 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         memory,
         undoStack: [],
         redoStack: [],
+        rev: ws.rev,
         error: null,
+        fatal: null,
       });
       loadTabs(root, selectedId, nodes);
     } catch (err) {
-      set({ ready: true, busy: false, error: errorMessage(err) });
+      if (errorCode(err) === "storage_unavailable") {
+        set({ ready: true, busy: false, error: null, fatal: { code: "storage_unavailable", message: errorMessage(err) } });
+      } else {
+        set({ ready: true, busy: false, error: errorMessage(err) });
+      }
     }
   },
 
@@ -320,9 +368,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const { nodes, children, changed } = indexWorkspace(ws, state.nodes, state.children);
     const selectedId = state.selectedId;
     const nextSelected = selectedId && nodes[selectedId] ? selectedId : null;
-    // an identical tree must not wake the sidebar (or the editor) up at all
-    if (!changed && nextSelected === selectedId) return;
-    set({ nodes, children, selectedId: nextSelected });
+    // An identical tree must not wake the sidebar (or the editor) up; the
+    // revision still has to advance so the next undo snapshot is current.
+    if (!changed && nextSelected === selectedId) {
+      if (state.rev !== ws.rev) set({ rev: ws.rev });
+      return;
+    }
+    set({ nodes, children, selectedId: nextSelected, rev: ws.rev });
   },
 
   adopt: (ws, root) => {
@@ -341,16 +393,24 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       memory,
       undoStack: [],
       redoStack: [],
+      rev: ws.rev,
       error: null,
+      fatal: null,
     });
     loadTabs(root, selectedId, nodes);
   },
 
   setError: (error) => set({ error }),
+  clearFatal: () => set({ fatal: null }),
 
   select: (id) => {
     set({ selectedId: id });
     rememberTab(id, get().nodes);
+  },
+
+  closeDoc: (id) => {
+    useTabs.getState().close(id);
+    if (get().selectedId === id) set({ selectedId: null });
   },
 
   reveal: (id) => {
@@ -433,7 +493,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       revealForRename(res.docId);
       return res.docId;
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
       return null;
     } finally {
       createInFlight = false;
@@ -452,7 +512,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       if (target) set((s) => ({ expanded: { ...s.expanded, [target]: true } }));
       revealForRename(res.folderId);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     } finally {
       createInFlight = false;
     }
@@ -474,7 +534,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((s) => ({ undoStack: pushHistory(s.undoStack, before), redoStack: [] }));
       get().apply(ws);
     } catch (err) {
-      set((s) => ({ nodes: { ...s.nodes, [id]: node }, error: errorMessage(err) }));
+      set((s) => ({ nodes: { ...s.nodes, [id]: node } }));
+      await reportTreeError(err, set);
     }
   },
 
@@ -487,7 +548,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((s) => ({ undoStack: pushHistory(s.undoStack, before), redoStack: [] }));
       get().apply(ws);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 
@@ -498,7 +559,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((s) => ({ undoStack: pushHistory(s.undoStack, before), redoStack: [] }));
       get().apply(ws);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 
@@ -509,7 +570,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((s) => ({ undoStack: pushHistory(s.undoStack, before), redoStack: [] }));
       get().apply(ws);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 
@@ -538,7 +599,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((s) => ({ undoStack: pushHistory(s.undoStack, before), redoStack: [] }));
       get().apply(ws);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 
@@ -550,7 +611,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set({ undoStack: [], redoStack: [] });
       get().apply(ws);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 
@@ -560,7 +621,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set({ undoStack: [], redoStack: [] });
       get().apply(ws);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 
@@ -572,7 +633,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       get().apply(ws);
       if (parentId) set((s) => ({ expanded: { ...s.expanded, [parentId]: true } }));
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 
@@ -589,7 +650,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       });
       get().apply(ws);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 
@@ -606,7 +667,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       });
       get().apply(ws);
     } catch (err) {
-      set({ error: errorMessage(err) });
+      await reportTreeError(err, set);
     }
   },
 }));

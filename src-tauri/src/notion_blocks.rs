@@ -121,7 +121,7 @@ fn convert_node(node: &Value, depth: usize) -> Vec<BlockNode> {
                 .pointer("/attrs/language")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            vec![BlockNode::leaf(code_block(&plain_text(&content), language))]
+            vec![BlockNode::leaf(code_block(&plain_text(content), language))]
         }
 
         "blockquote" => {
@@ -226,7 +226,7 @@ fn convert_node(node: &Value, depth: usize) -> Vec<BlockNode> {
             if content.is_empty() {
                 Vec::new()
             } else {
-                vec![BlockNode::leaf(paragraph(&content))]
+                vec![BlockNode::leaf(paragraph(content))]
             }
         }
     }
@@ -550,6 +550,7 @@ fn notion_language(raw: &str) -> &'static str {
 /// each block's own children already attached under a `children` array by the
 /// sync pass. Anything the editor cannot represent degrades to a paragraph, so
 /// pulling a page never loses text.
+#[allow(dead_code)] // the Notion → TipTap pull path is retained for tests/future sync
 pub fn blocks_to_doc(blocks: &[Value]) -> Value {
     let mut content = convert_block_sequence(blocks);
     if content.is_empty() {

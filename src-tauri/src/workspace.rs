@@ -1,11 +1,11 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{Mutex as TokioMutex, OwnedMutexGuard};
 
 use tauri::{AppHandle, Runtime};
 
-use crate::atomic::{read_json, write_json_atomic};
+use crate::atomic::{read_json, write_atomic, write_json_atomic};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     empty_doc, now_ms, Builtin, CreatedFolder, DocFile, Node, NodeKind, Workspace,
@@ -16,15 +16,52 @@ use crate::paths::{short_id, workspace_root, Paths};
 pub const COMPLETED_ID: &str = "f_completed";
 pub const TRASH_ID: &str = "f_trash";
 
+/// Reads a workspace file, distinguishing "missing" from "corrupt".
+async fn read_workspace(path: &Path) -> AppResult<Option<Workspace>> {
+    match tokio::fs::read(path).await {
+        Ok(bytes) => serde_json::from_slice::<Workspace>(&bytes)
+            .map(Some)
+            .map_err(|e| AppError::json(&format!("解析 {} 失败", path.display()), e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AppError::io(&format!("读取 {} 失败", path.display()), e)),
+    }
+}
+
+/// Loads the tree, recovering from `workspace.json.bak` when the main file is
+/// unreadable. A corrupt main file is parked next to the original instead of
+/// being overwritten, so a later recovery attempt can still inspect it.
 pub async fn load(paths: &Paths) -> AppResult<Workspace> {
     let file = paths.workspace_file();
-    let mut ws = if !tokio::fs::try_exists(&file)
-        .await
-        .map_err(|e| AppError::io("检查 workspace.json 失败", e))?
-    {
-        Workspace::default()
-    } else {
-        read_json::<Workspace>(&file).await?
+    let backup = paths.workspace_backup_file();
+    let mut ws = match read_workspace(&file).await {
+        Ok(Some(ws)) => ws,
+        Ok(None) => match read_workspace(&backup).await {
+            Ok(Some(ws)) => {
+                eprintln!("[novion] workspace.json missing; restored from backup");
+                write_json_atomic(&file, &ws).await?;
+                ws
+            }
+            Ok(None) => Workspace::default(),
+            Err(err) => return Err(err),
+        },
+        Err(main_error) => match read_workspace(&backup).await {
+            Ok(Some(ws)) => {
+                let parked = paths.corrupt_path(&file);
+                if let Err(err) = tokio::fs::rename(&file, &parked).await {
+                    eprintln!(
+                        "[novion] could not park corrupt workspace.json at {}: {err}",
+                        parked.display()
+                    );
+                }
+                write_json_atomic(&file, &ws).await?;
+                eprintln!(
+                    "[novion] workspace.json was corrupt; restored from backup ({main_error})"
+                );
+                ws
+            }
+            Ok(None) => return Err(main_error),
+            Err(_) => return Err(main_error),
+        },
     };
     ensure_builtin(&mut ws);
     Ok(ws)
@@ -39,7 +76,7 @@ pub fn ensure_builtin(ws: &mut Workspace) -> bool {
     ];
     let mut changed = false;
     for (id, name, kind, slot) in wanted {
-        match find_mut(&mut ws.nodes, &id) {
+        match find_mut(&mut ws.nodes, id) {
             Some(node) => {
                 // keep the node coherent even if the file was hand-edited
                 if node.builtin != Some(kind) || node.kind != NodeKind::Folder {
@@ -77,11 +114,76 @@ pub fn ensure_builtin(ws: &mut Workspace) -> bool {
     changed
 }
 
-pub async fn save(paths: &Paths, ws: &Workspace) -> AppResult<()> {
-    write_json_atomic(&paths.workspace_file(), ws).await?;
+/// Writes the tree with optimistic concurrency: `ws.rev` must match the file on
+/// disk. A stale revision returns `workspace_conflict` instead of overwriting a
+/// tree another device just saved.
+pub async fn save(paths: &Paths, ws: &mut Workspace) -> AppResult<()> {
+    write_workspace(paths, ws, Some(ws.rev)).await
+}
+
+/// Writes the tree regardless of its current revision. Used only for explicit
+/// overwrite actions: storage switching, clipboard restore and undo.
+pub async fn save_force(paths: &Paths, ws: &mut Workspace) -> AppResult<()> {
+    write_workspace(paths, ws, None).await
+}
+
+async fn write_workspace(
+    paths: &Paths,
+    ws: &mut Workspace,
+    expected_rev: Option<u64>,
+) -> AppResult<()> {
+    let file = paths.workspace_file();
+    let current = match tokio::fs::read(&file).await {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(AppError::io(&format!("读取 {} 失败", file.display()), e)),
+    };
+
+    let parsed_current = match current.as_ref() {
+        Some(bytes) => match serde_json::from_slice::<Workspace>(bytes) {
+            Ok(current) => Some(current),
+            Err(err) => {
+                if expected_rev.is_some() {
+                    return Err(AppError::new(
+                        "workspace_corrupt",
+                        format!("workspace.json 无法解析：{err}"),
+                    ));
+                }
+                None
+            }
+        },
+        None => None,
+    };
+    let disk_rev = parsed_current
+        .as_ref()
+        .map(|current| current.rev)
+        .unwrap_or(0);
+
+    if let Some(expected) = expected_rev {
+        if disk_rev != expected {
+            return Err(AppError::new(
+                "workspace_conflict",
+                "工作区已在另一台设备上发生变化，请刷新后重试。",
+            ));
+        }
+    }
+
+    // Keep the last good tree before replacing it. If the current file is
+    // corrupt, leave the previous backup untouched.
+    if parsed_current.is_some() {
+        if let Some(bytes) = current.as_ref() {
+            if let Err(err) = write_atomic(&paths.workspace_backup_file(), bytes).await {
+                eprintln!("[novion] workspace backup failed: {err}");
+            }
+        }
+    }
+
+    ws.rev = disk_rev.saturating_add(1);
+    ws.updated_at = now_ms();
+    write_json_atomic(&file, ws).await?;
     // the tree that is now on disk is exactly `ws`: remember it instead of
     // making the next reader parse the file again
-    if let Ok(meta) = tokio::fs::metadata(paths.workspace_file()).await {
+    if let Ok(meta) = tokio::fs::metadata(&file).await {
         remember_snapshot(paths, stamp_of(&meta), Arc::new(ws.clone()));
     }
     Ok(())
@@ -346,6 +448,7 @@ pub async fn ensure_workspace<R: Runtime>(
         let title = welcome_title(language.as_deref().unwrap_or("en"));
         let mut ws = Workspace {
             version: 1,
+            rev: 0,
             updated_at: now,
             nodes: vec![Node::new(
                 doc_id.clone(),
@@ -356,7 +459,7 @@ pub async fn ensure_workspace<R: Runtime>(
             )],
         };
         ensure_builtin(&mut ws);
-        save(&paths, &ws).await?;
+        save(&paths, &mut ws).await?;
 
         let doc = DocFile {
             id: doc_id,
@@ -374,7 +477,7 @@ pub async fn ensure_workspace<R: Runtime>(
     // migrated files gain the two system folders on first open
     let mut ws = load(&paths).await?;
     if ensure_builtin(&mut ws) {
-        save(&paths, &ws).await?;
+        save(&paths, &mut ws).await?;
     }
     Ok(ws)
 }
@@ -401,7 +504,7 @@ pub async fn create_folder<R: Runtime>(
         order,
     ));
     ws.updated_at = now;
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
     Ok(CreatedFolder {
         workspace: ws,
         folder_id,
@@ -430,7 +533,7 @@ pub async fn rename_folder<R: Runtime>(
         target.updated_at = now_ms();
     }
     ws.updated_at = now_ms();
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
     Ok(ws)
 }
 
@@ -448,17 +551,19 @@ pub async fn delete_folder<R: Runtime>(app: AppHandle<R>, id: String) -> AppResu
     }
 
     trash_node(&mut ws, &id);
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
     Ok(ws)
 }
 
 /// Deletes are recoverable: the node and its subtree are parked in 回收站.
 fn trash_node(ws: &mut Workspace, id: &str) {
-    let Some(node) = find(&ws.nodes, id) else { return };
+    let Some(node) = find(&ws.nodes, id) else {
+        return;
+    };
     let old_parent = node.parent_id.clone();
     let now = now_ms();
     let order = next_order(&ws.nodes, Some(TRASH_ID));
-    if let Some(target) = find_mut(&mut ws.nodes, &id) {
+    if let Some(target) = find_mut(&mut ws.nodes, id) {
         if target.trashed_at.is_none() {
             target.origin_parent = Some(old_parent.clone().unwrap_or_default());
         }
@@ -493,10 +598,10 @@ fn restore_parent_of(nodes: &[Node], node: &Node) -> Option<String> {
 
 fn unarchive(ws: &mut Workspace, id: &str) -> AppResult<()> {
     let node = find(&ws.nodes, id).ok_or_else(|| AppError::not_found("节点不存在"))?;
-    let parent = restore_parent_of(&ws.nodes, &node);
+    let parent = restore_parent_of(&ws.nodes, node);
     let order = next_order(&ws.nodes, parent.as_deref());
     let now = now_ms();
-    if let Some(target) = find_mut(&mut ws.nodes, &id) {
+    if let Some(target) = find_mut(&mut ws.nodes, id) {
         target.parent_id = parent.clone();
         target.order = order;
         target.trashed_at = None;
@@ -517,7 +622,7 @@ pub async fn restore_node<R: Runtime>(app: AppHandle<R>, id: String) -> AppResul
     let _guard = write_guard(&paths).await;
     let mut ws = load(&paths).await?;
     unarchive(&mut ws, &id)?;
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
     Ok(ws)
 }
 
@@ -560,7 +665,7 @@ pub async fn set_completed<R: Runtime>(
         ws.updated_at = now;
     }
 
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
     Ok(ws)
 }
 
@@ -588,7 +693,7 @@ pub async fn set_pinned<R: Runtime>(
         target.updated_at = now;
     }
     ws.updated_at = now;
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
     Ok(ws)
 }
 
@@ -614,10 +719,10 @@ pub async fn purge_node<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<
         .collect();
     ws.nodes.retain(|n| !doomed.contains(&n.id));
     ws.updated_at = now_ms();
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
 
     let orphaned = purge_doc_files(&paths, &doc_files).await;
-    crate::assets::remove_assets(&paths, &orphaned).await;
+    crate::assets::retire_assets(&paths, &orphaned).await;
     Ok(ws)
 }
 
@@ -641,10 +746,10 @@ pub async fn empty_trash<R: Runtime>(app: AppHandle<R>) -> AppResult<Workspace> 
         .collect();
     ws.nodes.retain(|n| !doomed.contains(&n.id));
     ws.updated_at = now_ms();
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
 
     let orphaned = purge_doc_files(&paths, &doc_files).await;
-    crate::assets::remove_assets(&paths, &orphaned).await;
+    crate::assets::retire_assets(&paths, &orphaned).await;
     Ok(ws)
 }
 
@@ -660,6 +765,9 @@ async fn purge_doc_files(paths: &Paths, doc_ids: &[String]) -> Vec<String> {
             candidates.extend(crate::assets::collect_asset_refs(&doc.content));
         }
         let _ = tokio::fs::remove_file(&file).await;
+        if let Ok(backup) = paths.doc_backup_file(doc_id) {
+            let _ = tokio::fs::remove_file(backup).await;
+        }
         crate::history::purge(paths, doc_id).await;
     }
     candidates.sort();
@@ -699,7 +807,7 @@ pub async fn create_doc<R: Runtime>(
         order,
     ));
     ws.updated_at = now;
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
 
     let doc = DocFile {
         id: id.clone(),
@@ -738,7 +846,7 @@ pub async fn rename_doc<R: Runtime>(
         return Err(AppError::not_found("文档不存在"));
     }
     ws.updated_at = now_ms();
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
 
     // keep the document file's mirrored title in sync (best effort)
     let file = paths.doc_file(&id)?;
@@ -761,7 +869,7 @@ pub async fn delete_doc<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<
         return Err(AppError::invalid("目标不是文档"));
     }
     trash_node(&mut ws, &id);
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
     Ok(ws)
 }
 
@@ -821,7 +929,7 @@ pub async fn move_node<R: Runtime>(
     renumber(&mut ws, parent_id.as_deref());
 
     ws.updated_at = now_ms();
-    save(&paths, &ws).await?;
+    save(&paths, &mut ws).await?;
     Ok(ws)
 }
 
@@ -842,7 +950,7 @@ pub async fn restore_workspace<R: Runtime>(
     ensure_builtin(&mut ws);
     ws.version = 1;
     ws.updated_at = now_ms();
-    save(&paths, &ws).await?;
+    save_force(&paths, &mut ws).await?;
     Ok(ws)
 }
 
@@ -923,7 +1031,8 @@ mod tests {
     #[test]
     fn subtree_ids_walks_nested_folders() {
         let mut ws = tree();
-        ws.nodes.push(node("f_deep", NodeKind::Folder, Some("f_in"), 0));
+        ws.nodes
+            .push(node("f_deep", NodeKind::Folder, Some("f_in"), 0));
         ws.nodes
             .push(node("d_deep", NodeKind::Doc, Some("f_deep"), 0));
 
@@ -936,7 +1045,8 @@ mod tests {
     #[test]
     fn nodes_below_the_trash_folder_are_trashed() {
         let mut ws = tree();
-        ws.nodes.push(node("f_trash_sys", NodeKind::Folder, None, 0));
+        ws.nodes
+            .push(node("f_trash_sys", NodeKind::Folder, None, 0));
         find_mut(&mut ws.nodes, "f_trash_sys").unwrap().builtin = Some(Builtin::Trash);
         ws.nodes
             .push(node("d_gone", NodeKind::Doc, Some("f_trash_sys"), 0));
@@ -966,7 +1076,10 @@ mod tests {
     fn ensure_builtin_repairs_hand_edited_system_folders() {
         let mut ws = tree();
         assert!(ensure_builtin(&mut ws));
-        assert_eq!(find(&ws.nodes, COMPLETED_ID).unwrap().kind, NodeKind::Folder);
+        assert_eq!(
+            find(&ws.nodes, COMPLETED_ID).unwrap().kind,
+            NodeKind::Folder
+        );
         assert!(!ensure_builtin(&mut ws), "second pass must be a no-op");
     }
 
@@ -981,5 +1094,81 @@ mod tests {
             assert_eq!(blocks[0]["type"], "paragraph");
             assert!(!welcome_title(language).is_empty());
         }
+    }
+
+    fn temp_paths() -> Paths {
+        Paths::new(std::env::temp_dir().join(format!("novion-workspace-test-{}", short_id())))
+    }
+
+    #[tokio::test]
+    async fn save_bumps_the_revision_and_rejects_a_stale_tree() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+
+        let mut a = Workspace::default();
+        save(&paths, &mut a).await.unwrap();
+        assert_eq!(a.rev, 1);
+
+        let mut b = load(&paths).await.unwrap();
+        assert_eq!(b.rev, 1);
+
+        a.nodes.push(node("d_new", NodeKind::Doc, None, 0));
+        save(&paths, &mut a).await.unwrap();
+        assert_eq!(a.rev, 2);
+
+        b.nodes.push(node("d_stale", NodeKind::Doc, None, 1));
+        let err = save(&paths, &mut b).await.unwrap_err();
+        assert_eq!(err.code, "workspace_conflict");
+
+        let on_disk = load(&paths).await.unwrap();
+        assert!(find(&on_disk.nodes, "d_new").is_some());
+        assert!(find(&on_disk.nodes, "d_stale").is_none());
+
+        // Explicit overwrite paths still work.
+        save_force(&paths, &mut b).await.unwrap();
+        assert_eq!(b.rev, 3);
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
+    #[tokio::test]
+    async fn load_restores_a_corrupt_workspace_from_backup() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        let mut first = Workspace::default();
+        first.nodes.push(node("d_a", NodeKind::Doc, None, 0));
+        save(&paths, &mut first).await.unwrap();
+        let mut second = first.clone();
+        second.nodes.push(node("d_b", NodeKind::Doc, None, 0));
+        save(&paths, &mut second).await.unwrap();
+        assert!(paths.workspace_backup_file().exists());
+
+        tokio::fs::write(paths.workspace_file(), b"{not json")
+            .await
+            .unwrap();
+        let loaded = load(&paths).await.unwrap();
+        // The backup is the previous good tree, not the tree that was being
+        // written when the file became corrupt.
+        assert!(find(&loaded.nodes, "d_a").is_some());
+        let parked = std::fs::read_dir(&paths.root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"));
+        assert!(parked, "corrupt workspace.json was not parked");
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
+    #[tokio::test]
+    async fn a_workspace_without_a_revision_defaults_to_zero() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        tokio::fs::write(
+            paths.workspace_file(),
+            br#"{"version":1,"updatedAt":1,"nodes":[]}"#,
+        )
+        .await
+        .unwrap();
+        let ws = load(&paths).await.unwrap();
+        assert_eq!(ws.rev, 0);
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
     }
 }

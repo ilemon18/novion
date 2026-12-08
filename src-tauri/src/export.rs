@@ -90,7 +90,11 @@ fn fit_stem(dir: &Path, stem: &str, ext: &str) -> String {
     if stem.chars().count() <= room {
         return stem.to_string();
     }
-    stem.chars().take(room).collect::<String>().trim_end().to_string()
+    stem.chars()
+        .take(room)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 /// `2025-11-04 18-31-07` in the machine's local time.
@@ -131,11 +135,15 @@ async fn copy_assets(paths: &Paths, dest: &Path, refs: &[String]) -> (usize, u64
     let mut copied = 0;
     let mut bytes = 0;
     for rel in refs {
-        let Ok(src) = paths.asset_file(rel) else { continue };
+        let Ok(src) = paths.asset_file(rel) else {
+            continue;
+        };
         if !tokio::fs::try_exists(&src).await.unwrap_or(false) {
             continue;
         }
-        let Some(name) = src.file_name() else { continue };
+        let Some(name) = src.file_name() else {
+            continue;
+        };
         let target = dest.join(name);
         if tokio::fs::try_exists(&target).await.unwrap_or(false) {
             continue;
@@ -170,6 +178,10 @@ async fn copy_tree(src: &Path, dest: &Path) -> AppResult<(usize, u64)> {
             .await
             .map_err(|e| AppError::io("遍历目录失败", e))?
         {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name.ends_with(".icloud") || name.ends_with(".tmp") {
+                continue;
+            }
             let target = to.join(entry.file_name());
             let kind = entry
                 .file_type()
@@ -238,8 +250,8 @@ pub async fn export_doc<R: Runtime>(
             (unique_path(&root, &stem, "html"), page.into_bytes())
         }
         "json" => {
-            let json = serde_json::to_vec_pretty(&doc)
-                .map_err(|e| AppError::json("序列化文档失败", e))?;
+            let json =
+                serde_json::to_vec_pretty(&doc).map_err(|e| AppError::json("序列化文档失败", e))?;
             (unique_path(&root, &stem, "json"), json)
         }
         other => {
@@ -289,7 +301,10 @@ pub async fn export_workspace<R: Runtime>(app: AppHandle<R>) -> AppResult<Export
     create_dir(&raw).await?;
     let mut files = 0;
     let mut bytes = 0;
-    if tokio::fs::try_exists(&paths.workspace_file()).await.unwrap_or(false) {
+    if tokio::fs::try_exists(&paths.workspace_file())
+        .await
+        .unwrap_or(false)
+    {
         let target = raw.join("workspace.json");
         tokio::fs::copy(paths.workspace_file(), &target)
             .await
@@ -297,7 +312,7 @@ pub async fn export_workspace<R: Runtime>(app: AppHandle<R>) -> AppResult<Export
         files += 1;
         bytes += file_size(&target).await;
     }
-    for sub in ["docs", "assets"] {
+    for sub in ["docs", "assets", "history"] {
         let (f, b) = copy_tree(&paths.root.join(sub), &raw.join(sub)).await?;
         files += f;
         bytes += b;
@@ -312,14 +327,14 @@ pub async fn export_workspace<R: Runtime>(app: AppHandle<R>) -> AppResult<Export
 
     let manifest = serde_json::json!({
         "app": "Novion",
-        "formatVersion": 1,
+        "formatVersion": 2,
         "exportedAt": now_ms(),
         "source": paths.root.to_string_lossy(),
         "docs": ws.nodes.iter().filter(|n| n.kind == NodeKind::Doc).count(),
         "files": files,
         "bytes": bytes,
         "layout": {
-            "raw": "逐字节副本：workspace.json + docs/ + assets/",
+            "raw": "逐字节副本：workspace.json + docs/ + history/ + assets/",
             "markdown": "按目录结构导出的 .md 文件，图片在 markdown/assets/"
         }
     });
@@ -342,8 +357,8 @@ Novion 备份
 
 raw/
   逐字节副本：workspace.json（目录树）、docs/（每篇文档的 TipTap JSON）、
-  assets/（图片）。把整个 raw/ 复制回 Novion 的数据目录（默认是系统
-  “文档”下的 Novion 文件夹）即可还原工作区。
+  history/（版本历史）、assets/（图片）。把整个 raw/ 复制回 Novion 的
+  数据目录（默认是系统“文档”下的 Novion 文件夹）即可还原工作区。
 
 markdown/
   按文件夹结构导出的 Markdown，适合阅读、搜索或迁移到别的工具。
@@ -360,14 +375,13 @@ struct Mirror {
 }
 
 /// Writes one `.md` per document, mirroring the sidebar tree.
-async fn mirror_workspace(
-    paths: &Paths,
-    ws: &Workspace,
-    md_root: &Path,
-) -> AppResult<Mirror> {
+async fn mirror_workspace(paths: &Paths, ws: &Workspace, md_root: &Path) -> AppResult<Mirror> {
     let mut children: HashMap<Option<String>, Vec<&crate::models::Node>> = HashMap::new();
     for node in &ws.nodes {
-        children.entry(node.parent_id.clone()).or_default().push(node);
+        children
+            .entry(node.parent_id.clone())
+            .or_default()
+            .push(node);
     }
     for list in children.values_mut() {
         list.sort_by(|a, b| a.order.cmp(&b.order).then(a.name.cmp(&b.name)));
@@ -380,7 +394,9 @@ async fn mirror_workspace(
     let mut bytes = 0;
 
     while let Some((parent, dir, depth)) = stack.pop() {
-        let Some(list) = children.get(&parent) else { continue };
+        let Some(list) = children.get(&parent) else {
+            continue;
+        };
         for node in list.clone() {
             if node.builtin == Some(Builtin::Trash) || node.trashed_at.is_some() {
                 continue;
@@ -397,7 +413,9 @@ async fn mirror_workspace(
                     stack.push((Some(node.id.clone()), next, depth + 1));
                 }
                 NodeKind::Doc => {
-                    let Ok(file) = paths.doc_file(&node.id) else { continue };
+                    let Ok(file) = paths.doc_file(&node.id) else {
+                        continue;
+                    };
                     let Ok(doc) = read_json::<DocFile>(&file).await else {
                         continue;
                     };
@@ -574,6 +592,7 @@ mod tests {
         };
         let ws = Workspace {
             version: 1,
+            rev: 0,
             updated_at: 3,
             nodes: vec![folder, doc_node, trash],
         };
@@ -591,5 +610,36 @@ mod tests {
         assert!(!md_root.join("回收站").exists());
 
         let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
+    #[tokio::test]
+    async fn raw_backup_includes_history_and_skips_asset_trash() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        let history = paths.history_doc_dir("d_a").unwrap();
+        tokio::fs::create_dir_all(&history).await.unwrap();
+        tokio::fs::write(history.join("1.json"), b"{\"ts\":1}")
+            .await
+            .unwrap();
+        let trash = paths.asset_trash_dir().join("1");
+        tokio::fs::create_dir_all(&trash).await.unwrap();
+        tokio::fs::write(trash.join("old.png"), b"png")
+            .await
+            .unwrap();
+        tokio::fs::write(paths.assets_dir().join("keep.png"), b"png")
+            .await
+            .unwrap();
+
+        let dest = std::env::temp_dir().join(format!(
+            "novion-export-backup-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        copy_tree(&paths.root, &dest).await.unwrap();
+        assert!(dest.join("history").join("d_a").join("1.json").exists());
+        assert!(!dest.join("assets").join(".trash").exists());
+        assert!(dest.join("assets").join("keep.png").exists());
+
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+        let _ = tokio::fs::remove_dir_all(&dest).await;
     }
 }

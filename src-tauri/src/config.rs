@@ -10,15 +10,11 @@ use crate::error::{AppError, AppResult};
 /// inside the workspace itself (the workspace path is what it decides).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum Storage {
+    #[default]
     Local,
     Icloud,
-}
-
-impl Default for Storage {
-    fn default() -> Self {
-        Storage::Local
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

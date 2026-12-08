@@ -303,6 +303,9 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
             value!(crate::workspace::restore_workspace(app.clone(), arg(args, "workspace")?).await?)
         }
         "read_doc" => value!(crate::docs::read_doc(app.clone(), arg(args, "id")?).await?),
+        "restore_doc_backup" => {
+            value!(crate::docs::restore_doc_backup(app.clone(), arg(args, "id")?).await?)
+        }
         "save_doc" => value!(
             crate::docs::save_doc(
                 app.clone(),
@@ -310,6 +313,7 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
                 arg(args, "title")?,
                 arg(args, "content")?,
                 arg(args, "baseMtimeMs")?,
+                arg(args, "baseLen")?,
                 arg(args, "force")?,
             )
             .await?

@@ -4,7 +4,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::atomic::write_atomic;
 use crate::error::{AppError, AppResult};
-use crate::models::{AssetRef, DocFile};
+use crate::models::{now_ms, AssetRef};
 use crate::paths::{extension_of, short_id, to_display, workspace_root, Paths};
 
 const MAX_ASSET_BYTES: usize = 32 * 1024 * 1024;
@@ -90,39 +90,75 @@ pub fn collect_asset_refs(content: &Value) -> Vec<String> {
     out
 }
 
+/// Asset refs inside one JSON file. Documents put the block tree at `content`;
+/// history snapshots wrap the same tree in `content` as well, so one parser
+/// handles both and ignores files whose raw bytes never mention `assets/`.
+fn refs_in_bytes(bytes: &[u8]) -> Vec<String> {
+    if !contains_subslice(bytes, b"assets/") {
+        return Vec::new();
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    let content = value.get("content").unwrap_or(&value);
+    collect_asset_refs(content)
+}
+
 /// Every asset ref that is still referenced by a document other than
-/// `exclude_doc` (`""` = no exclusion).
+/// `exclude_doc` (`""` = no exclusion), or by any version-history snapshot.
 ///
-/// One pass over `docs/` answers *all* questions at once: the previous version
-/// of this helper walked and parsed every document once per candidate ref.
-/// Documents whose raw bytes never mention `assets/` are skipped without being
-/// deserialised at all.
+/// History matters: a version restored from five minutes ago must still have
+/// its images. The `.trash` area itself is never a source of references.
 pub async fn refs_used_elsewhere(
     paths: &Paths,
     exclude_doc: &str,
 ) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
-    let Ok(mut dir) = tokio::fs::read_dir(paths.docs_dir()).await else {
-        return out;
-    };
-    while let Ok(Some(entry)) = dir.next_entry().await {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let Some(id) = name.strip_suffix(".json") else {
-            continue;
-        };
-        if id == exclude_doc {
-            continue;
+    if let Ok(mut dir) = tokio::fs::read_dir(paths.docs_dir()).await {
+        while let Ok(Some(entry)) = dir.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let is_doc = name.ends_with(".json");
+            let is_backup = name.ends_with(".json.bak");
+            if !is_doc && !is_backup {
+                continue;
+            }
+            if is_doc {
+                let id = name.trim_end_matches(".json");
+                if id == exclude_doc {
+                    continue;
+                }
+            } else {
+                let id = name.trim_end_matches(".json.bak");
+                // The current document's own backup does not block retirement:
+                // restoring it can pull the image back out of `.trash`.
+                if id == exclude_doc {
+                    continue;
+                }
+            }
+            // A `.json.bak` of another document is a restorable version, so its
+            // image refs keep those bytes alive too.
+            if let Ok(bytes) = tokio::fs::read(entry.path()).await {
+                out.extend(refs_in_bytes(&bytes));
+            }
         }
-        let Ok(bytes) = tokio::fs::read(entry.path()).await else {
-            continue;
-        };
-        if !contains_subslice(&bytes, b"assets/") {
-            continue;
+    }
+
+    if let Ok(mut dir) = tokio::fs::read_dir(paths.history_dir()).await {
+        while let Ok(Some(entry)) = dir.next_entry().await {
+            if !entry.file_type().await.map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            if let Ok(mut versions) = tokio::fs::read_dir(entry.path()).await {
+                while let Ok(Some(version)) = versions.next_entry().await {
+                    if !version.file_name().to_string_lossy().ends_with(".json") {
+                        continue;
+                    }
+                    if let Ok(bytes) = tokio::fs::read(version.path()).await {
+                        out.extend(refs_in_bytes(&bytes));
+                    }
+                }
+            }
         }
-        let Ok(doc) = serde_json::from_slice::<DocFile>(&bytes) else {
-            continue;
-        };
-        out.extend(collect_asset_refs(&doc.content));
     }
     out
 }
@@ -140,11 +176,99 @@ pub async fn referenced_elsewhere(paths: &Paths, rel: &str, exclude_doc: &str) -
     refs_used_elsewhere(paths, exclude_doc).await.contains(rel)
 }
 
-/// Removes the given asset files, ignoring missing ones.
-pub async fn remove_assets(paths: &Paths, refs: &[String]) {
+/// Moves the given assets into `assets/.trash/<timestamp>/`, ignoring missing
+/// ones. Nothing is physically deleted here: undo and version restore still
+/// need the bytes.
+pub async fn retire_assets(paths: &Paths, refs: &[String]) -> usize {
+    if refs.is_empty() {
+        return 0;
+    }
+    let dir = paths.asset_trash_dir().join(now_ms().to_string());
+    if tokio::fs::create_dir_all(&dir).await.is_err() {
+        return 0;
+    }
+    let mut moved = 0;
     for rel in refs {
-        if let Ok(file) = paths.asset_file(rel) {
-            let _ = tokio::fs::remove_file(file).await;
+        let Ok(source) = paths.asset_file(rel) else {
+            continue;
+        };
+        if !tokio::fs::try_exists(&source).await.unwrap_or(false) {
+            continue;
+        }
+        let name = source
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(short_id);
+        let mut target = dir.join(&name);
+        if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+            target = dir.join(format!("{}_{}", short_id(), name));
+        }
+        if tokio::fs::rename(&source, &target).await.is_ok() {
+            moved += 1;
+        }
+    }
+    moved
+}
+
+/// Restores assets from the newest matching `.trash` folder. Missing or already
+/// present files are skipped.
+pub async fn restore_assets(paths: &Paths, refs: &[String]) -> usize {
+    if refs.is_empty() {
+        return 0;
+    }
+    let Ok(mut dir) = tokio::fs::read_dir(paths.asset_trash_dir()).await else {
+        return 0;
+    };
+    let mut folders: Vec<(u64, std::path::PathBuf)> = Vec::new();
+    while let Ok(Some(entry)) = dir.next_entry().await {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Ok(ts) = name.parse::<u64>() {
+            folders.push((ts, entry.path()));
+        }
+    }
+    folders.sort_by_key(|(ts, _)| *ts);
+    folders.reverse();
+
+    let mut restored = 0;
+    for rel in refs {
+        let Ok(target) = paths.asset_file(rel) else {
+            continue;
+        };
+        if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+            continue;
+        }
+        let Some(name) = target.file_name().map(|n| n.to_string_lossy().to_string()) else {
+            continue;
+        };
+        for (_, folder) in &folders {
+            let candidate = folder.join(&name);
+            if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
+                if let Some(parent) = target.parent() {
+                    let _ = tokio::fs::create_dir_all(parent).await;
+                }
+                if tokio::fs::rename(&candidate, &target).await.is_ok() {
+                    restored += 1;
+                }
+                break;
+            }
+        }
+    }
+    restored
+}
+
+/// Physically removes `.trash/<timestamp>` folders older than `days`.
+pub async fn purge_asset_trash(paths: &Paths, days: u64) {
+    let Ok(mut dir) = tokio::fs::read_dir(paths.asset_trash_dir()).await else {
+        return;
+    };
+    let cutoff = now_ms().saturating_sub(days.saturating_mul(24 * 60 * 60 * 1000));
+    while let Ok(Some(entry)) = dir.next_entry().await {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Ok(ts) = name.parse::<u64>() else {
+            continue;
+        };
+        if ts <= cutoff {
+            let _ = tokio::fs::remove_dir_all(entry.path()).await;
         }
     }
 }
@@ -191,12 +315,9 @@ pub async fn save_asset<R: Runtime>(
 #[tauri::command]
 pub async fn delete_asset<R: Runtime>(app: AppHandle<R>, rel: String) -> AppResult<()> {
     let paths = Paths::new(workspace_root(&app)?);
-    let file = paths.asset_file(&rel)?;
-    match tokio::fs::remove_file(&file).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(AppError::io("删除资源失败", e)),
-    }
+    paths.asset_file(&rel)?;
+    retire_assets(&paths, &[rel]).await;
+    Ok(())
 }
 
 /// Shallow listing, relative to the workspace root (`""` = root, `"docs"`, `"assets"`).
@@ -229,7 +350,10 @@ pub async fn list_dir<R: Runtime>(app: AppHandle<R>, rel: String) -> AppResult<V
         .await
         .map_err(|e| AppError::io("遍历目录失败", e))?
     {
-        names.push(entry.file_name().to_string_lossy().to_string());
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with('.') {
+            names.push(name);
+        }
     }
     names.sort();
     Ok(names)
@@ -237,7 +361,7 @@ pub async fn list_dir<R: Runtime>(app: AppHandle<R>, rel: String) -> AppResult<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::now_ms;
+    use crate::models::{now_ms, DocFile};
     use serde_json::json;
 
     fn doc_with_image(src: &str) -> DocFile {
@@ -320,6 +444,83 @@ mod tests {
         assert!(referenced_elsewhere(&paths, "assets/a.png", "d_two").await);
         assert!(!referenced_elsewhere(&paths, "assets/missing.png", "").await);
 
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
+    #[tokio::test]
+    async fn retired_assets_can_be_restored() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        let file = paths.assets_dir().join("a.png");
+        tokio::fs::write(&file, b"png").await.unwrap();
+
+        assert_eq!(
+            retire_assets(&paths, &["assets/a.png".to_string()]).await,
+            1
+        );
+        assert!(!file.exists());
+        assert_eq!(
+            restore_assets(&paths, &["assets/a.png".to_string()]).await,
+            1
+        );
+        assert_eq!(tokio::fs::read(&file).await.unwrap(), b"png");
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
+    #[tokio::test]
+    async fn document_backups_keep_their_images_alive() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        let doc = doc_with_image("assets/only-in-backup.png");
+        let backup = paths.doc_backup_file("d_a").unwrap();
+        crate::atomic::write_json_atomic(&backup, &doc)
+            .await
+            .unwrap();
+
+        let used = refs_used_elsewhere(&paths, "d_b").await;
+        assert!(used.contains("assets/only-in-backup.png"));
+        // The document's own backup does not block retiring the image; restore
+        // reads it back from `.trash`.
+        assert!(!refs_used_elsewhere(&paths, "d_a")
+            .await
+            .contains("assets/only-in-backup.png"));
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
+    #[tokio::test]
+    async fn history_snapshots_keep_their_images_alive() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        let dir = paths.history_doc_dir("d_a").unwrap();
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let version = json!({
+            "ts": 1,
+            "title": "t",
+            "createdAt": 1,
+            "content": {
+                "type": "doc",
+                "content": [{ "type": "image", "attrs": { "src": "assets/only-in-history.png" } }]
+            }
+        });
+        tokio::fs::write(dir.join("1.json"), serde_json::to_vec(&version).unwrap())
+            .await
+            .unwrap();
+
+        let used = refs_used_elsewhere(&paths, "").await;
+        assert!(used.contains("assets/only-in-history.png"));
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
+    #[tokio::test]
+    async fn old_asset_trash_folders_are_purged() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        let old = paths.asset_trash_dir().join("1");
+        tokio::fs::create_dir_all(&old).await.unwrap();
+        tokio::fs::write(old.join("a.png"), b"png").await.unwrap();
+
+        purge_asset_trash(&paths, 7).await;
+        assert!(!old.exists());
         let _ = tokio::fs::remove_dir_all(&paths.root).await;
     }
 }

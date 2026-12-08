@@ -83,6 +83,9 @@ async function drain(key: string) {
       emit(key, "saved");
     }
   } catch (err) {
+    // A save cancelled from its own run (deleted document, corrupt file) must
+    // not schedule a retry for an entry that no longer exists.
+    if (entries.get(key) !== e) return;
     console.error("[novion] save failed", key, err);
     e.failures += 1;
     e.pending = true;
@@ -123,6 +126,15 @@ export const saveQueue = {
       e.retry = null;
     }
     await drain(key);
+  },
+
+  /** True when a document still has unsaved work or a write in flight. */
+  hasPending(): boolean {
+    for (const e of entries.values()) {
+      if (e.pending || e.inflight || e.retry) return true;
+      if (e.status === "dirty" || e.status === "saving") return true;
+    }
+    return false;
   },
 
   /** Flush every pending document (used before switching the storage root). */

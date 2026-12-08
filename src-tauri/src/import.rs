@@ -293,11 +293,7 @@ fn plain_text_doc(text: &str) -> serde_json::Value {
     serde_json::json!({ "type": "doc", "content": blocks })
 }
 
-async fn finish(
-    paths: &Paths,
-    ws: &mut Workspace,
-    stats: ImportStats,
-) -> AppResult<ImportStats> {
+async fn finish(paths: &Paths, ws: &mut Workspace, stats: ImportStats) -> AppResult<ImportStats> {
     if stats.docs == 0 && stats.folders == 0 {
         return Ok(stats);
     }
@@ -323,7 +319,9 @@ fn collect_markdown(root: &Path) -> Vec<Found> {
         if depth > MAX_DEPTH || out.len() >= MAX_FILES {
             continue;
         }
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         // sorted so the import order matches what the user sees in Finder
         let mut items: Vec<_> = entries.filter_map(Result::ok).collect();
         items.sort_by_key(|entry| entry.file_name());
@@ -334,7 +332,9 @@ fn collect_markdown(root: &Path) -> Vec<Found> {
             if name.starts_with('.') {
                 continue;
             }
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if kind.is_dir() {
                 // attachments folders never hold notes worth importing
                 if is_attachment_dir(&name) {
@@ -591,7 +591,9 @@ async fn copy_local_images(
         };
         let ext = crate::paths::extension_of(&decoded);
         let rel = format!("assets/img_{}.{ext}", short_id());
-        let Ok(target) = paths.asset_file(&rel) else { continue };
+        let Ok(target) = paths.asset_file(&rel) else {
+            continue;
+        };
         if tokio::fs::copy(found, &target).await.is_ok() {
             map.insert(src, rel);
             stats.assets += 1;
@@ -638,7 +640,9 @@ async fn resolve_links(paths: &Paths, ws: &Workspace) {
     }
 
     for node in ws.nodes.iter().filter(|n| n.kind == NodeKind::Doc) {
-        let Ok(file) = paths.doc_file(&node.id) else { continue };
+        let Ok(file) = paths.doc_file(&node.id) else {
+            continue;
+        };
         let Ok(mut doc) = crate::atomic::read_json::<DocFile>(&file).await else {
             continue;
         };
@@ -671,7 +675,9 @@ mod tests {
         tokio::fs::write(src.join("子目录").join("第二篇.md"), "第二篇的正文\n")
             .await
             .unwrap();
-        tokio::fs::write(src.join("shot.png"), b"png-bytes").await.unwrap();
+        tokio::fs::write(src.join("shot.png"), b"png-bytes")
+            .await
+            .unwrap();
 
         let mut ws = Workspace::default();
         let stats = import_path(&paths, &mut ws, &src, None).await.unwrap();
@@ -690,7 +696,10 @@ mod tests {
         let text = tokio::fs::read_to_string(&file).await.unwrap();
         assert!(text.contains("assets/img_"), "{text}");
         assert!(
-            text.contains(&format!("novion://doc/{}", ws.nodes.iter().find(|n| n.name == "第二篇").unwrap().id)),
+            text.contains(&format!(
+                "novion://doc/{}",
+                ws.nodes.iter().find(|n| n.name == "第二篇").unwrap().id
+            )),
             "wiki link resolved: {text}"
         );
 
@@ -769,7 +778,10 @@ mod tests {
         // broken JSON is kept the same way
         let broken = parse_json_document("broken.json", "{ not json");
         assert!(broken.plain_text);
-        assert_eq!(broken.content["content"][0]["content"][0]["text"], "{ not json");
+        assert_eq!(
+            broken.content["content"][0]["content"][0]["text"],
+            "{ not json"
+        );
     }
 
     #[test]
@@ -792,4 +804,3 @@ mod tests {
         assert!(!is_attachment_dir("notes"));
     }
 }
-

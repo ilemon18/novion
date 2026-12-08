@@ -262,7 +262,7 @@ fn current_platform() -> Platform {
 /// Picks the bundle that belongs to `platform`: `novion-macos-X.Y.Z.dmg` or
 /// `novion-win-X.Y.Z.exe`. Falls back to the right extension alone, so renaming
 /// the asset prefix in the workflow cannot silently disable updates.
-fn pick_asset<'a>(assets: &'a [Asset], platform: Platform) -> Option<&'a Asset> {
+fn pick_asset(assets: &[Asset], platform: Platform) -> Option<&Asset> {
     let (ext, hint) = match platform {
         Platform::Macos => (".dmg", "macos"),
         Platform::Windows => (".exe", "win"),
@@ -273,7 +273,7 @@ fn pick_asset<'a>(assets: &'a [Asset], platform: Platform) -> Option<&'a Asset> 
         .iter()
         .filter(matches_ext)
         .find(|asset| asset.name.to_ascii_lowercase().contains(hint))
-        .or_else(|| assets.iter().filter(matches_ext).next())
+        .or_else(|| assets.iter().find(matches_ext))
 }
 
 fn manifest_asset(manifest: &Manifest, platform: Platform) -> Option<&ManifestAsset> {
@@ -506,7 +506,10 @@ fn fill(template: &str, values: &[(&str, String)]) -> String {
 /// an older one (a hotfix published for an old line moves it there, and then
 /// every client would keep comparing against the lower version forever).
 #[tauri::command]
-pub async fn update_check<R: Runtime>(app: AppHandle<R>, deep: Option<bool>) -> AppResult<UpdateInfo> {
+pub async fn update_check<R: Runtime>(
+    app: AppHandle<R>,
+    deep: Option<bool>,
+) -> AppResult<UpdateInfo> {
     let current = app.package_info().version.to_string();
     let http = client()?;
     let deep = deep.unwrap_or(false);
@@ -535,7 +538,8 @@ pub async fn update_check<R: Runtime>(app: AppHandle<R>, deep: Option<bool>) -> 
         // the repository has no published release yet: nothing to offer
         return Ok(UpdateInfo::up_to_date(&current));
     }
-    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+    {
         return Err(AppError::new(
             "update_rate_limited",
             "GitHub 暂时限制了请求频率，请稍后再试",
@@ -644,7 +648,9 @@ fn info_from_release(release: Release, current: &str, platform: Platform) -> Upd
         .trim_start_matches(['v', 'V'])
         .to_string();
     let asset = pick_asset(&release.assets, platform);
-    let download_url = asset.map(|a| a.browser_download_url.clone()).unwrap_or_default();
+    let download_url = asset
+        .map(|a| a.browser_download_url.clone())
+        .unwrap_or_default();
     let asset_name = asset.map(|a| a.name.clone()).unwrap_or_default();
     let asset_size = asset.map(|a| a.size).unwrap_or(0);
     // A bundle that is not served by GitHub over TLS is dropped entirely rather
@@ -714,11 +720,7 @@ async fn fetch_releases(http: &reqwest::Client) -> AppResult<Vec<Release>> {
 /// Every failure here is deliberately swallowed: the manifest answer is already
 /// in hand, so an out-of-quota REST call must not turn "you are up to date" into
 /// a red error.
-async fn deeper_answer(
-    http: &reqwest::Client,
-    fallback: UpdateInfo,
-    current: &str,
-) -> UpdateInfo {
+async fn deeper_answer(http: &reqwest::Client, fallback: UpdateInfo, current: &str) -> UpdateInfo {
     match fetch_releases(http).await {
         Ok(releases) => match newest_published(releases, current) {
             Some(release) => {
@@ -778,7 +780,10 @@ pub async fn update_download<R: Runtime>(
 
     let total = response.content_length().unwrap_or(0);
     if total > MAX_ASSET_BYTES {
-        return Err(AppError::new("update_too_large", "更新包大小异常，已取消下载"));
+        return Err(AppError::new(
+            "update_too_large",
+            "更新包大小异常，已取消下载",
+        ));
     }
 
     emit_progress(&app, 0, total, false);
@@ -802,7 +807,10 @@ pub async fn update_download<R: Runtime>(
         received += chunk.len() as u64;
         if received > MAX_ASSET_BYTES {
             let _ = tokio::fs::remove_file(&target).await;
-            return Err(AppError::new("update_too_large", "更新包大小异常，已取消下载"));
+            return Err(AppError::new(
+                "update_too_large",
+                "更新包大小异常，已取消下载",
+            ));
         }
         hasher.update(&chunk);
         if let Err(err) = tokio::io::AsyncWriteExt::write_all(&mut file, &chunk).await {
@@ -870,7 +878,10 @@ pub async fn update_install<R: Runtime>(
         .clone()
         .ok_or_else(|| AppError::new("update_not_ready", "还没有下载好的更新"))?;
     if !archive.exists() {
-        return Err(AppError::new("update_not_ready", "更新文件已被删除，请重新下载"));
+        return Err(AppError::new(
+            "update_not_ready",
+            "更新文件已被删除，请重新下载",
+        ));
     }
 
     let current = app.package_info().version.to_string();
@@ -1147,7 +1158,10 @@ fn macos_install<R: Runtime>(
     expected: &str,
 ) -> AppResult<InstallOutcome> {
     let bundle = bundle_root().ok_or_else(|| {
-        AppError::new("update_unavailable", "当前不是从 .app 启动的，无法自动安装更新")
+        AppError::new(
+            "update_unavailable",
+            "当前不是从 .app 启动的，无法自动安装更新",
+        )
     })?;
 
     let manual = |app: &AppHandle<R>| -> AppResult<InstallOutcome> {
@@ -1167,8 +1181,8 @@ fn macos_install<R: Runtime>(
 
     // Translocation is why "the update does nothing" used to happen: the app
     // runs from a read-only mount, so the in-place swap cannot work.
-    let in_place = !is_translocated(&bundle)
-        && bundle.parent().map(dir_is_writable).unwrap_or(false);
+    let in_place =
+        !is_translocated(&bundle) && bundle.parent().map(dir_is_writable).unwrap_or(false);
     let applications = PathBuf::from("/Applications");
     let user_applications = app
         .path()
@@ -1376,7 +1390,6 @@ Remove-Item -LiteralPath $Installer -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 "#;
 
-
 #[cfg(target_os = "windows")]
 fn ps_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
@@ -1421,7 +1434,8 @@ fn windows_install<R: Runtime>(
         ],
     );
 
-    let script_path = std::env::temp_dir().join(format!("novion-update-{}.ps1", std::process::id()));
+    let script_path =
+        std::env::temp_dir().join(format!("novion-update-{}.ps1", std::process::id()));
     // UTF-8 with BOM: PowerShell 5.1 reads a BOM-less script as ANSI and would
     // mangle the paths.
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
@@ -1478,7 +1492,9 @@ mod tests {
         Asset {
             name: name.to_string(),
             size: 10,
-            browser_download_url: format!("https://github.com/ilemon18/novion/releases/download/v1/{name}"),
+            browser_download_url: format!(
+                "https://github.com/ilemon18/novion/releases/download/v1/{name}"
+            ),
         }
     }
 
@@ -1509,8 +1525,14 @@ mod tests {
         assert!(!is_newer("1.0.0-alpha.1", "1.0.0-alpha.1"));
 
         // build metadata takes no part in precedence
-        assert_eq!(compare_versions("1.2.3+build.5", "1.2.3"), std::cmp::Ordering::Equal);
-        assert_eq!(compare_versions("v0.0.5", "0.0.5.0"), std::cmp::Ordering::Equal);
+        assert_eq!(
+            compare_versions("1.2.3+build.5", "1.2.3"),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            compare_versions("v0.0.5", "0.0.5.0"),
+            std::cmp::Ordering::Equal
+        );
     }
 
     #[test]
@@ -1563,7 +1585,10 @@ mod tests {
     #[test]
     fn file_names_cannot_escape_the_cache_directory() {
         assert_eq!(sanitize_file_name("../../evil.sh"), "....evil.sh");
-        assert_eq!(sanitize_file_name("novion-macos-0.0.2.dmg"), "novion-macos-0.0.2.dmg");
+        assert_eq!(
+            sanitize_file_name("novion-macos-0.0.2.dmg"),
+            "novion-macos-0.0.2.dmg"
+        );
         assert_eq!(sanitize_file_name(""), "novion-update");
     }
 
@@ -1603,7 +1628,10 @@ mod tests {
         assert_eq!(same.latest, "0.0.1");
         assert_eq!(same.asset_name, "novion-macos-0.0.1.dmg");
         assert_eq!(same.asset_size, 12_537_083);
-        assert_eq!(same.page_url, "https://github.com/ilemon18/novion/releases/tag/v0.0.1");
+        assert_eq!(
+            same.page_url,
+            "https://github.com/ilemon18/novion/releases/tag/v0.0.1"
+        );
 
         // an older build must see it as an update, with the right bundle
         let newer = info_from_release(release_fixture(), "0.0.0", Platform::Macos);
@@ -1701,7 +1729,9 @@ mod tests {
         });
         let info = info_from_manifest(manifest, "0.0.1", Platform::Macos);
         assert!(!info.available);
-        assert!(info.download_url.is_empty() && info.asset_name.is_empty() && info.checksum.is_empty());
+        assert!(
+            info.download_url.is_empty() && info.asset_name.is_empty() && info.checksum.is_empty()
+        );
     }
 
     #[test]
@@ -1784,8 +1814,7 @@ mod tests {
         // /Applications not writable (managed Mac): the home folder needs no
         // password, so the update still installs
         assert_eq!(
-            choose_install_target(from_volume, false, apps, home_apps, |dir| dir
-                != apps),
+            choose_install_target(from_volume, false, apps, home_apps, |dir| dir != apps),
             Some(PathBuf::from("/Users/me/Applications/Novion.app"))
         );
 
