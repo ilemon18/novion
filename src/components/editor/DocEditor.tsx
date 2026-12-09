@@ -39,6 +39,8 @@ import { insertImageFiles } from "./image-insert";
 import { copySelection } from "./clipboard";
 import { SlashMenu } from "./SlashMenu";
 import { EditorBubbleMenu } from "./EditorBubbleMenu";
+import { TableContextMenu } from "./TableContextMenu";
+import { TableInteractions } from "./extensions/table-interactions";
 
 interface Props {
   initialContent: unknown;
@@ -216,6 +218,7 @@ export function DocEditor({
         TableRow,
         TableHeader,
         TableCell,
+        TableInteractions,
         CodeBlockView.configure({ HTMLAttributes: { spellcheck: "false" } }),
         Callout,
         Toggle,
@@ -405,6 +408,7 @@ export function DocEditor({
     <>
       {features.bubbleMenu && <EditorBubbleMenu editor={editor} />}
       <EditorContent editor={editor} />
+      <TableContextMenu editor={editor} />
       <SlashMenu />
     </>
   );

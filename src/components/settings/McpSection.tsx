@@ -94,6 +94,9 @@ export function McpSection() {
           <div className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
             {t("Server starts only when you press Start.")}
           </div>
+          <div className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+            {t("Idle MCP keeps no client sessions, so memory stays flat.")}
+          </div>
         </div>
         <div
           className={`shrink-0 rounded-full px-2 py-1 text-[10.5px] font-medium ${

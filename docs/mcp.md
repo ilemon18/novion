@@ -12,12 +12,30 @@ available only while Novion is running.
 
 - The server works on the workspace that is currently open, including an iCloud
   workspace.
-- It uses MCP Streamable HTTP and returns JSON responses.
+- It uses **stateless** MCP Streamable HTTP and returns JSON responses. It never
+  stores a client session.
 - It advertises **tools only** — there are no MCP resources or prompts.
 - Bearer-token authentication is optional and off by default. Turn on
   **Require access token** to require it.
 - The server is not exposed over the LAN. Another computer cannot connect to
   this MCP endpoint directly.
+
+## Session model
+
+Novion runs the MCP transport without sessions. Each request is complete on its
+own: the server does not create a session worker, request cache, or event stream
+when a client calls `initialize`, and it does not write anything into a session
+map. The `Mcp-Session-Id` response header is absent, and clients do not need to
+send one.
+
+This keeps idle memory flat. Clients that reconnect or re-initialize repeatedly
+do not accumulate sessions that wait for an idle timeout, and no background SSE
+keep-alive ping runs while nothing is happening. Novion's tools do not depend on
+session continuity, so a stateless client configuration works exactly like a
+stateful one.
+
+If a client insists on a session id, it is safe to ignore that requirement for
+Novion: the endpoint accepts the next request without one.
 
 ## Quick start
 

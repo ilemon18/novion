@@ -56,6 +56,23 @@ pub struct McpState {
     server: Mutex<Option<RunningServer>>,
 }
 
+/// One transport policy for every listener build (and the regression test).
+///
+/// Stateless Streamable HTTP means an `initialize` request never allocates a
+/// session worker, channel or request cache. Legacy mode created one per
+/// client and only retired it after five idle minutes, so clients that
+/// reconnected kept the session map growing for no benefit: Novion does not
+/// need `Mcp-Session-Id` continuity for any of its tools.
+fn transport_config(cancellation: CancellationToken) -> StreamableHttpServerConfig {
+    StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_json_response(true)
+        .with_sse_keep_alive(None)
+        .with_sse_retry(None)
+        .with_cancellation_token(cancellation)
+        .with_max_request_body_bytes(4 * 1024 * 1024)
+}
+
 fn status(config: &Config, running: bool, port: u16) -> McpStatus {
     McpStatus {
         running,
@@ -185,9 +202,7 @@ pub async fn mcp_start(
     let service = StreamableHttpService::new(
         move || Ok(NovionMcp::new(app_for_tools.clone())),
         LocalSessionManager::default().into(),
-        StreamableHttpServerConfig::default()
-            .with_json_response(true)
-            .with_cancellation_token(service_cancel),
+        transport_config(service_cancel),
     );
     let auth = Arc::new(RwLock::new(AuthPolicy {
         required: config.mcp_require_token,
@@ -1030,5 +1045,102 @@ mod tests {
         ] {
             assert!(!is_loopback_origin(Url::parse(origin).unwrap()), "{origin}");
         }
+    }
+
+    #[test]
+    fn transport_config_is_stateless_and_json_only() {
+        let config = transport_config(CancellationToken::new());
+        assert!(!config.legacy_session_mode);
+        assert!(config.json_response);
+        assert!(config.sse_keep_alive.is_none());
+        assert!(config.sse_retry.is_none());
+        assert_eq!(config.max_request_body_bytes, 4 * 1024 * 1024);
+    }
+
+    #[derive(Clone)]
+    struct DummyServer;
+
+    impl ServerHandler for DummyServer {}
+
+    /// Sends one JSON-RPC POST straight into the transport service, the way
+    /// axum would after routing it. Returns the bits the assertions need so the
+    /// helper does not have to name the transport's boxed body type.
+    async fn post_json(
+        service: &StreamableHttpService<DummyServer, LocalSessionManager>,
+        body: serde_json::Value,
+    ) -> (StatusCode, String, bool) {
+        use tower::ServiceExt;
+
+        let request = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(body.to_string()))
+            .expect("valid request");
+        let response = service
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("service is infallible");
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        let has_session = response.headers().get("Mcp-Session-Id").is_some();
+        (status, content_type, has_session)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stateless_initialize_leaves_the_session_map_empty() {
+        let manager = Arc::new(LocalSessionManager::default());
+        let service = StreamableHttpService::new(
+            || Ok(DummyServer),
+            manager.clone(),
+            transport_config(CancellationToken::new()),
+        );
+
+        let (status, content_type, has_session) = post_json(
+            &service,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": { "name": "novion-test", "version": "0.0.0" }
+                }
+            }),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            !has_session,
+            "stateless transport must not create a session id"
+        );
+        assert!(
+            content_type.starts_with("application/json"),
+            "expected a JSON response, got {content_type}"
+        );
+
+        // A fresh request without any session id is still accepted.
+        let (status, _, has_session) = post_json(
+            &service,
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!has_session);
+
+        assert!(
+            manager.sessions.read().await.is_empty(),
+            "no client session may be retained in stateless mode"
+        );
     }
 }

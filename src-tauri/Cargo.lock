@@ -2677,6 +2677,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "tokio-util",
+ "tower",
  "url",
  "uuid",
 ]

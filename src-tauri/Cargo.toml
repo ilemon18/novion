@@ -62,6 +62,8 @@ reqwest = { version = "0.12", default-features = false, features = [
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# `ServiceExt::oneshot` drives the Streamable HTTP transport directly in tests.
+tower = { version = "0.5", features = ["util"] }
 
 # A debug build still ships to testers, so it must not be an unoptimised one.
 # `opt-level = 2` on our own crate removes the temporary `String`/`Value`

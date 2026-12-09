@@ -4,25 +4,40 @@ import {
   ArrowRightToLine,
   ArrowUpToLine,
   ChevronDown,
+  Eraser,
   TableCellsMerge,
   TableCellsSplit,
   Trash2,
 } from "lucide-react";
+import type { Transaction } from "@tiptap/pm/state";
+import { isInTable, selectedRect } from "@tiptap/pm/tables";
 import { useT } from "@/i18n";
+import {
+  canDeleteColumns,
+  canDeleteRows,
+  deleteEmptyRows,
+  emptyBodyRows,
+} from "../table-commands";
 import { Panel, PanelItem, type PanelControlProps } from "./parts";
 
 /**
  * The table menu, drawn only while the caret is inside a table.
  *
- * Every entry asks `editor.can()` first: a control that is impossible right
- * now (merge with a single cell, a row delete on the header) is disabled
- * instead of failing silently when clicked.
+ * Insert and merge entries still ask `editor.can()` live. Deletes use the
+ * predicates in `table-commands.ts`, because ProseMirror's own `deleteRow` /
+ * `deleteColumn` report `true` without a dispatcher even when the real edit
+ * would refuse (the last row, or a whole-table selection).
  */
 export function TableActions({ editor, open, onToggle, onClose }: PanelControlProps) {
   const t = useT();
   const run = (action: () => void) => {
     action();
     onClose();
+  };
+  const state = editor.state;
+  const emptyRows = isInTable(state) ? emptyBodyRows(selectedRect(state).table) : [];
+  const dispatch = (tr: Transaction) => {
+    editor.view.dispatch(tr);
   };
 
   return (
@@ -87,13 +102,26 @@ export function TableActions({ editor, open, onToggle, onClose }: PanelControlPr
             {t("Toggle header row")}
           </PanelItem>
           <div className="my-1 h-px bg-border" />
-          <PanelItem onClick={() => run(() => editor.chain().focus().deleteRow().run())}>
+          <PanelItem
+            disabled={!canDeleteRows(state)}
+            onClick={() => run(() => editor.chain().focus().deleteRow().run())}
+          >
             <Trash2 className="size-4" />
             {t("Delete row")}
           </PanelItem>
-          <PanelItem onClick={() => run(() => editor.chain().focus().deleteColumn().run())}>
+          <PanelItem
+            disabled={!canDeleteColumns(state)}
+            onClick={() => run(() => editor.chain().focus().deleteColumn().run())}
+          >
             <Trash2 className="size-4" />
             {t("Delete column")}
+          </PanelItem>
+          <PanelItem
+            disabled={emptyRows.length === 0}
+            onClick={() => run(() => deleteEmptyRows(editor.state, dispatch))}
+          >
+            <Eraser className="size-4" />
+            {t("Delete empty rows")}
           </PanelItem>
           <PanelItem destructive onClick={() => run(() => editor.chain().focus().deleteTable().run())}>
             <Trash2 className="size-4" />

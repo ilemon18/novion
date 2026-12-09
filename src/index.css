@@ -730,6 +730,11 @@ html[data-platform="windows"] .scroll-pane {
   padding: 0;
   margin: 0;
 }
+/* A faint row hover hints that rows can be acted on, without touching the
+   header tone, selection overlay or column widths. */
+.tiptap table tr:hover > td {
+  background: color-mix(in srgb, var(--color-foreground) 2.5%, transparent);
+}
 .tiptap table .selectedCell::after {
   content: "";
   position: absolute;

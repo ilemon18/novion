@@ -163,11 +163,13 @@ function menuItems(root: HTMLElement | null): HTMLElement[] {
 export function FloatMenuItem({
   icon: Icon,
   destructive,
+  disabled,
   onSelect,
   children,
 }: {
   icon?: React.ComponentType<{ className?: string }>;
   destructive?: boolean;
+  disabled?: boolean;
   onSelect: () => void;
   children: React.ReactNode;
 }) {
@@ -176,8 +178,14 @@ export function FloatMenuItem({
       type="button"
       role="menuitem"
       tabIndex={-1}
+      disabled={disabled}
+      data-disabled={disabled ? "" : undefined}
       onClick={onSelect}
-      className={cn(MENU_ITEM_CLASS, destructive && MENU_ITEM_DESTRUCTIVE_CLASS)}
+      className={cn(
+        MENU_ITEM_CLASS,
+        "disabled:pointer-events-none disabled:opacity-40",
+        destructive && MENU_ITEM_DESTRUCTIVE_CLASS,
+      )}
     >
       {Icon ? <Icon /> : null}
       {children}
