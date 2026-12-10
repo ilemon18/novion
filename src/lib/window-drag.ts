@@ -9,6 +9,10 @@ import { PhysicalPosition } from "@tauri-apps/api/dpi";
  * `HOLD_MS` starts moving the window; moving earlier cancels, which keeps text
  * selection and drag-and-drop untouched.
  *
+ * Interactive surfaces opt out with `data-no-window-drag`. Tabs also opt out
+ * because dragging one reorders it; the empty part of the tab strip stays a
+ * long-press surface so the window can still be moved from the title bar.
+ *
  * The window is moved from JS (`setPosition`) rather than through
  * `startDragging()`: the native call needs a live NSEvent and silently does
  * nothing when fired from a timer.
@@ -29,6 +33,7 @@ const BLOCKED = [
   ".tiptap",
   ".ProseMirror",
   "[draggable='true']",
+  "[role='tab']",
   "[data-no-window-drag]",
   "[data-tauri-drag-region]",
   "[role='dialog']",

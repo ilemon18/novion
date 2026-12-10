@@ -146,9 +146,13 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
       ? "pl-2"
       : "pl-[116px]";
 
+  // The strip is a long-press window-drag surface. Do not add
+  // `data-tauri-drag-region` here: Tauri's native handler requires a direct hit,
+  // and the tablist covers this element, while window-drag.ts skips every
+  // descendant of a drag region. Tabs opt out of window dragging explicitly so
+  // this blank area can still move the window.
   return (
     <div
-      data-tauri-drag-region
       className={cn(
         "relative z-30 flex h-9 shrink-0 items-stretch border-b border-border/70 bg-background",
         leading,
@@ -158,7 +162,6 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
         ref={scrollRef}
         role="tablist"
         aria-label={t("Document tabs")}
-        data-no-window-drag
         onDoubleClick={onBlankDoubleClick}
         className="hide-scrollbar pointer-events-auto flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain pr-1"
       >
