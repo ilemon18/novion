@@ -2,6 +2,14 @@ import type { SaveStatus } from "@/lib/save-scheduler";
 
 export type ExternalChangeAction = "reload" | "banner" | "defer";
 
+/** True only when both sides carry a digest and the body hashes match. */
+export function sameBody(
+  a: { digest?: string | null },
+  b: { digest?: string | null },
+): boolean {
+  return !!a.digest && !!b.digest && a.digest === b.digest;
+}
+
 interface ExternalChangeInput {
   /** sharing this workspace, or connected to a host */
   shared: boolean;

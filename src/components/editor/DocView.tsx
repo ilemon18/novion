@@ -12,7 +12,7 @@ import {
 import { api, errorCode, errorMessage, type Backlink } from "@/lib/tauri";
 import { saveQueue } from "@/lib/save-scheduler";
 import { clearActiveEditor, setActiveEditor } from "@/lib/editor-registry";
-import { decideExternalChange } from "@/lib/external-change";
+import { decideExternalChange, sameBody } from "@/lib/external-change";
 import { ancestorFolders, isTrashed, useWorkspace } from "@/store/workspace";
 import { useRemote } from "@/store/remote";
 import { useUi } from "@/store/ui";
@@ -109,6 +109,9 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const [loadError, setLoadError] = useState<string | null>(null);
   /** Set when this file was deleted/corrupt: no autosave may run until resolved. */
   const blockedRef = useRef(false);
+  /** Set while a real conflict banner is up: autosave stays paused until the
+   *  user picks a version, so retries cannot loop on the same base stamp. */
+  const conflictRef = useRef(false);
   const [title, setTitle] = useState(nodeName);
   /** bumped after a history restore so the whole editor is rebuilt */
   const [revision, setRevision] = useState(0);
@@ -135,8 +138,11 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const renameInFlightRef = useRef(0);
   /** last content the editor handed over, for "keep mine" after a conflict */
   const snapshotRef = useRef<unknown>(null);
-  /** mtime of the file this client is looking at; `0` = never loaded */
-  const stampRef = useRef({ mtimeMs: 0, len: 0 });
+  /** the file this client is looking at; `0` = never loaded */
+  const stampRef = useRef<{ mtimeMs: number; len: number; digest?: string }>({
+    mtimeMs: 0,
+    len: 0,
+  });
   const docKey = `doc:${docId}`;
 
   /**
@@ -219,10 +225,12 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       // Keep the latest buffer even while a deleted/corrupt banner is showing:
       // "Save as new note" must save what the user just typed.
       snapshotRef.current = snapshot;
-      if (blockedRef.current) return;
-      const titleSnapshot = titleRef.current;
-      const base = stampRef.current;
+      if (blockedRef.current || conflictRef.current) return;
       saveQueue.schedule(docKey, async () => {
+        // Read these at flush time, not at schedule time: a rename or an
+        // earlier save may have moved the file during the debounce window.
+        const base = stampRef.current;
+        const titleSnapshot = titleRef.current;
         try {
           const saved = await api.saveDoc(
             docId,
@@ -230,10 +238,15 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             relativizeContent(serializeContent(snapshot), rootRef.current),
             base.mtimeMs,
             base.len,
+            base.digest,
           );
           // keep the stamp in sync so our own write is never read as an
           // external change by the poll below
-          stampRef.current = { mtimeMs: saved.mtimeMs, len: saved.len };
+          stampRef.current = {
+            mtimeMs: saved.mtimeMs,
+            len: saved.len,
+            digest: saved.digest,
+          };
           setBanner(null);
         } catch (err) {
           if (isDeleted(err)) {
@@ -245,6 +258,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             saveQueue.cancel(docKey);
             setLoadError(errorMessage(err));
           } else if (isConflict(err)) {
+            conflictRef.current = true;
+            saveQueue.cancel(docKey);
             setBanner({ kind: "conflict" });
           }
           throw err;
@@ -262,7 +277,13 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const refreshStamp = useCallback(async () => {
     try {
       const stamp = await api.docStamp(docId);
-      if (stamp.exists) stampRef.current = { mtimeMs: stamp.mtimeMs, len: stamp.len };
+      if (stamp.exists) {
+        stampRef.current = {
+          mtimeMs: stamp.mtimeMs,
+          len: stamp.len,
+          digest: stamp.digest ?? undefined,
+        };
+      }
     } catch {
       /* the next save or poll will resync */
     }
@@ -299,6 +320,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     saveQueue.cancel(docKey);
     snapshotRef.current = null;
     blockedRef.current = false;
+    conflictRef.current = false;
     setLoadError(null);
     setBanner(null);
     setOutline([]);
@@ -315,11 +337,16 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     (async () => {
       try {
         blockedRef.current = false;
+        conflictRef.current = false;
         setLoadError(null);
         const doc = await api.readDoc(docId);
         const stamp = await api.docStamp(docId);
         if (!alive) return;
-        stampRef.current = { mtimeMs: stamp.mtimeMs, len: stamp.len };
+        stampRef.current = {
+          mtimeMs: stamp.mtimeMs,
+          len: stamp.len,
+          digest: stamp.digest ?? undefined,
+        };
         setBanner(null);
         const wsNode = useWorkspace.getState().nodes[docId];
         const name = wsNode?.name ?? doc.title ?? "";
@@ -389,10 +416,36 @@ export default function DocView({ docId, active = true }: { docId: string; activ
           }
           return;
         }
-        if (stamp.mtimeMs === stampRef.current.mtimeMs && stamp.len === stampRef.current.len) {
+        const sameStamp =
+          stamp.mtimeMs === stampRef.current.mtimeMs && stamp.len === stampRef.current.len;
+        const bodyChangedAtSameStamp =
+          sameStamp &&
+          !!stamp.digest &&
+          !!stampRef.current.digest &&
+          stamp.digest !== stampRef.current.digest;
+        if (sameStamp && !bodyChangedAtSameStamp) {
+          if (stamp.digest && !stampRef.current.digest) {
+            stampRef.current = { ...stampRef.current, digest: stamp.digest };
+          }
           setBanner((current) => (current?.kind === "external" ? null : current));
           return;
         }
+        // A touch, a title mirror or an identical rewrite changes the stamp but
+        // not the body. Adopt the new stamp silently instead of asking the user
+        // to choose between two identical versions.
+        if (!sameStamp && sameBody(stamp, stampRef.current)) {
+          stampRef.current = {
+            mtimeMs: stamp.mtimeMs,
+            len: stamp.len,
+            digest: stamp.digest ?? undefined,
+          };
+          setBanner((current) => (current?.kind === "external" ? null : current));
+          return;
+        }
+        // While the conflict banner is up the buffer is paused on purpose;
+        // reloading here would discard exactly the edits the user is deciding
+        // whether to keep.
+        if (conflictRef.current) return;
         const action = decideExternalChange({
           shared: sharedMode,
           saveStatus: saveQueue.status(docKey),
@@ -481,11 +534,30 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         relativizeContent(serializeContent(snapshot), rootRef.current),
         undefined,
         undefined,
+        undefined,
         true,
       );
-      stampRef.current = { mtimeMs: saved.mtimeMs, len: saved.len };
+      conflictRef.current = false;
+      stampRef.current = {
+        mtimeMs: saved.mtimeMs,
+        len: saved.len,
+        digest: saved.digest,
+      };
       notify(t("Overwrote the file on disk with the local version"), { tone: "success" });
     } catch (err) {
+      if (isDeleted(err)) {
+        blockedRef.current = true;
+        setBanner({ kind: "deleted" });
+      } else if (errorCode(err) === "doc_corrupt") {
+        blockedRef.current = true;
+        setLoadError(errorMessage(err));
+      } else {
+        // The banner was cleared optimistically; put it back unless the save
+        // actually resolved the conflict, otherwise autosave stays paused with
+        // no visible way to resume.
+        conflictRef.current = true;
+        setBanner({ kind: "conflict" });
+      }
       setError(errorMessage(err));
     }
   }, [docId, docKey, notify, reloadFromDisk, setError]);
@@ -508,6 +580,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         relativizeContent(serializeContent(snapshot), rootRef.current),
       );
       useWorkspace.getState().apply(res.workspace);
+      conflictRef.current = false;
       notify(
         t("Local edits saved as “{name}”", { name: `${name}${t("(local copy)")}` }),
         { tone: "success" },
@@ -515,6 +588,13 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       if (useWorkspace.getState().nodes[docId] && !blockedRef.current) reloadFromDisk();
       else useWorkspace.getState().closeDoc(docId);
     } catch (err) {
+      if (isDeleted(err)) {
+        blockedRef.current = true;
+        setBanner({ kind: "deleted" });
+      } else {
+        conflictRef.current = true;
+        setBanner({ kind: "conflict" });
+      }
       setError(errorMessage(err));
     }
   }, [docId, docKey, notify, reloadFromDisk, setError]);

@@ -702,6 +702,7 @@ impl NovionMcp {
             None,
             None,
             None,
+            None,
         )
         .await
         {
@@ -769,6 +770,7 @@ impl NovionMcp {
             title.clone(),
             content,
             Some(args.expected_revision),
+            None,
             None,
             None,
         )

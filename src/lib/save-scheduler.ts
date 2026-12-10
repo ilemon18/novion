@@ -21,6 +21,8 @@ interface Entry {
   status: SaveStatus;
   /** bumped by every schedule(), so unmount cleanup cannot cancel a newer view */
   generation: number;
+  /** flush()/release() calls waiting for the current in-flight write */
+  idleWaiters: (() => void)[];
 }
 
 const DEBOUNCE_MS = 600;
@@ -44,6 +46,7 @@ function entry(key: string): Entry {
       failures: 0,
       status: "idle",
       generation: 0,
+      idleWaiters: [],
     };
     entries.set(key, e);
   }
@@ -64,40 +67,64 @@ function clearTimers(e: Entry) {
   e.maxWait = null;
 }
 
-async function drain(key: string) {
-  const e = entry(key);
-  clearTimers(e);
-  if (e.inflight || !e.pending || !e.run) return;
+function signalIdle(e: Entry) {
+  const waiters = e.idleWaiters.splice(0);
+  for (const resolve of waiters) resolve();
+}
 
-  const run = e.run;
-  e.pending = false;
-  e.inflight = true;
-  emit(key, "saving");
-  try {
-    await run();
-    e.failures = 0;
-    if (e.pending) {
-      // edits landed while writing — flush again without waiting
-      await drain(key);
-    } else {
-      emit(key, "saved");
-    }
-  } catch (err) {
-    // A save cancelled from its own run (deleted document, corrupt file) must
-    // not schedule a retry for an entry that no longer exists.
-    if (entries.get(key) !== e) return;
-    console.error("[novion] save failed", key, err);
-    e.failures += 1;
-    e.pending = true;
-    if (e.failures > MAX_RETRIES) {
-      emit(key, "error");
-    } else {
-      emit(key, "dirty");
-      e.retry = setTimeout(() => void drain(key), RETRY_BASE_MS * e.failures);
-    }
-  } finally {
-    e.inflight = false;
+async function waitForIdle(e: Entry) {
+  while (e.inflight) {
+    await new Promise<void>((resolve) => e.idleWaiters.push(resolve));
   }
+}
+
+async function drain(key: string) {
+  // A flush()/release() waiter can wake after cancel() removed the entry.
+  // Do not recreate it just to discover there is nothing to write.
+  const e = entries.get(key);
+  if (!e) return;
+  clearTimers(e);
+  if (e.inflight) return;
+
+  // While a write is in flight, schedule() may replace e.run with a newer
+  // snapshot. Keep writing until no newer snapshot is pending; the old
+  // recursive drain() returned immediately because inflight was still true.
+  while (e.pending && e.run) {
+    const run = e.run;
+    e.pending = false;
+    e.inflight = true;
+    emit(key, "saving");
+    try {
+      await run();
+      e.failures = 0;
+    } catch (err) {
+      // A save cancelled from its own run (deleted document, corrupt file,
+      // conflict pause) must not schedule a retry for an entry that is gone.
+      if (entries.get(key) !== e) return;
+      console.error("[novion] save failed", key, err);
+      e.failures += 1;
+      e.pending = true;
+      if (e.failures > MAX_RETRIES) {
+        emit(key, "error");
+      } else {
+        emit(key, "dirty");
+        e.retry = setTimeout(() => {
+          // Clear before draining so a successful retry can report "saved" and
+          // hasPending() stops treating the entry as stuck.
+          e.retry = null;
+          void drain(key);
+        }, RETRY_BASE_MS * e.failures);
+      }
+      return;
+    } finally {
+      e.inflight = false;
+      signalIdle(e);
+    }
+    // The debounce that schedule() armed while we were writing is obsolete:
+    // its snapshot is about to be written by the next loop iteration.
+    clearTimers(e);
+  }
+  if (!e.retry) emit(key, "saved");
 }
 
 export const saveQueue = {
@@ -125,7 +152,18 @@ export const saveQueue = {
       clearTimeout(e.retry);
       e.retry = null;
     }
-    await drain(key);
+    // Never return while a write is in flight: version-history snapshots,
+    // storage switches and window blur all rely on this being a real flush.
+    for (;;) {
+      await waitForIdle(e);
+      await drain(key);
+      if (entries.get(key) !== e || e.retry) return;
+      if (!e.inflight && !e.pending) return;
+      if (!e.run) {
+        e.pending = false;
+        return;
+      }
+    }
   },
 
   /** True when a document still has unsaved work or a write in flight. */
@@ -156,6 +194,7 @@ export const saveQueue = {
       clearTimeout(e.retry);
       e.retry = null;
     }
+    await waitForIdle(e);
     await drain(key);
     const current = entries.get(key);
     if (

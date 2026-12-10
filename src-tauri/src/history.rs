@@ -349,6 +349,9 @@ pub async fn restore_doc_version<R: Runtime>(
 ) -> AppResult<DocFile> {
     let paths = Paths::new(workspace_root(&app)?);
     paths.ensure_dirs().await?;
+    // Same per-document lock as autosave: a restore must not interleave with a
+    // body write or a title mirror.
+    let _doc_guard = crate::docs::lock_doc(&paths, &id).await;
 
     let version = read_version(&paths, &id, ts).await?;
     let file = paths.doc_file(&id)?;

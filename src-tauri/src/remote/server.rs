@@ -314,6 +314,7 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
                 arg(args, "content")?,
                 arg(args, "baseMtimeMs")?,
                 arg(args, "baseLen")?,
+                arg(args, "baseDigest")?,
                 arg(args, "force")?,
             )
             .await?

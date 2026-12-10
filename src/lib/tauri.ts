@@ -36,6 +36,8 @@ export interface DocStamp {
   /** File size; a same-mtime rewrite with a different size is still a change. */
   len: number;
   exists: boolean;
+  /** SHA-256 of the body on disk; absent when the file could not be parsed. */
+  digest?: string | null;
 }
 
 /** Result of a save, so the client can keep its stamp in sync. */
@@ -43,6 +45,8 @@ export interface SavedDoc {
   updatedAt: number;
   mtimeMs: number;
   len: number;
+  /** SHA-256 of the body that was just written. */
+  digest: string;
 }
 
 export interface Backlink {
@@ -412,8 +416,18 @@ export const api = {
     content: unknown,
     baseMtimeMs?: number,
     baseLen?: number,
+    baseDigest?: string,
     force?: boolean,
-  ) => workspaceInvoke<SavedDoc>("save_doc", { id, title, content, baseMtimeMs, baseLen, force }),
+  ) =>
+    workspaceInvoke<SavedDoc>("save_doc", {
+      id,
+      title,
+      content,
+      baseMtimeMs,
+      baseLen,
+      baseDigest,
+      force,
+    }),
   restoreDocBackup: (id: string) =>
     workspaceInvoke<DocFile>("restore_doc_backup", { id }),
   duplicateDoc: (sourceId: string, title: string, content: unknown) =>

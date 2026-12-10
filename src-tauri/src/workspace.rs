@@ -832,7 +832,7 @@ pub async fn rename_doc<R: Runtime>(
     title: String,
 ) -> AppResult<Workspace> {
     let paths = Paths::new(workspace_root(&app)?);
-    let _guard = write_guard(&paths).await;
+    let guard = write_guard(&paths).await;
     let mut ws = load(&paths).await?;
     let clean = clean_name(&title, "Untitled");
 
@@ -847,15 +847,13 @@ pub async fn rename_doc<R: Runtime>(
     }
     ws.updated_at = now_ms();
     save(&paths, &mut ws).await?;
+    // The document body has its own lock; do not hold the workspace lock while
+    // waiting for it. A concurrent autosave must be able to finish first so the
+    // title is mirrored onto the latest body, not a stale read.
+    drop(guard);
 
     // keep the document file's mirrored title in sync (best effort)
-    let file = paths.doc_file(&id)?;
-    if tokio::fs::try_exists(&file).await.unwrap_or(false) {
-        if let Ok(mut doc) = read_json::<DocFile>(&file).await {
-            doc.title = clean;
-            let _ = write_json_atomic(&file, &doc).await;
-        }
-    }
+    let _ = crate::docs::sync_doc_title(&paths, &id, &clean).await;
     Ok(ws)
 }
 

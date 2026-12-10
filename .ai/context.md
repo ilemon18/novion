@@ -37,7 +37,7 @@
 | **Rust commands** | `src-tauri/src/lib.rs` (registration) |
 | **Path logic** | `src-tauri/src/paths.rs` (~/Documents/Novion, id validation, path traversal protection, backup/corrupt paths, fail-closed iCloud resolver) |
 | **Workspace ops** | `src-tauri/src/workspace.rs` (workspace.json CRUD, `rev` CAS, `.bak` recovery, per-root async write lock) |
-| **Doc ops** | `src-tauri/src/docs.rs` (read/save; `doc_corrupt`/`doc_deleted` guards; mtime+len stamps; `.bak` recovery) |
+| **Doc ops** | `src-tauri/src/docs.rs` (read/save; `doc_corrupt`/`doc_deleted` guards; mtime+len stamps plus body digest; per-document write lock; `.bak` recovery) |
 | **Asset ops** | `src-tauri/src/assets.rs` (save images; delayed `.trash` retirement; scans docs + history) |
 | **Notion sync** | `src-tauri/src/notion.rs` (token, HTTP, errors), `notion_blocks.rs` (TipTap → Notion), `notion_sync.rs` (one-way Novion → Notion mirror: incremental/forced body push, trash propagation, self-healing sync root, 已归档 folder) |
 | **Notion UI** | `src/components/settings/NotionSection.tsx`, `src/store/notion.ts` |
@@ -59,7 +59,7 @@
 - **Atomicity**: All writes via `atomic.rs` (temp → flush+sync_all → rename)
 - **Path safety**: NO hardcoded paths, derive from `document_dir()`, validate ids
 - **Errors**: Always `Result<T, AppError>`, NO `unwrap()`/`expect()`
-- **Stability**: workspace writes use `rev` compare-and-swap; document saves use `(mtime, len)` and never recreate a file deleted elsewhere; corrupt files return `doc_corrupt` and open `DocRecovery`, never an empty editable body.
+- **Stability**: workspace writes use `rev` compare-and-swap; document saves use `(mtime, len)` as a fast path and a SHA-256 body digest to tell a real edit from a metadata/title touch, and never recreate a file deleted elsewhere; corrupt files return `doc_corrupt` and open `DocRecovery`, never an empty editable body.
 - **Recovery**: workspace/doc `.bak` files are one generation; assets are retired to `assets/.trash` for 7 days, and history snapshots keep image refs alive.
 - **Serialization**: `#[serde(rename_all = "camelCase")]` for JS interop
 
@@ -153,7 +153,7 @@ Verify headlessly. Run only what covers the change:
 - **Routing**: `workspaceInvoke` in `src/lib/tauri.ts` sends workspace commands through `remote_call`; local-only wrappers reject with `remote_unsupported`
 - **Blocked remotely**: permanent delete/empty Trash, storage, Notion, MCP, import/export/reveal, updates, sharing config
 - **Config files**: host `sharing.json` + `remote-identity/`; client `remote.json`; app config directory, private permissions on macOS/Linux
-- **Conflicts**: tree mutations are serialized on the host; document bodies still use the mtime conflict check. Not real-time co-editing.
+- **Conflicts**: tree mutations are serialized on the host; document bodies use the mtime fast path plus a body digest, and same-document writes share a backend lock. Not real-time co-editing.
 
 ### macOS
 - **Path**: `~/Documents/Novion` is standard, created on first run
