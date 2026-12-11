@@ -5,7 +5,7 @@ import { useUi } from "@/store/ui";
 import { closeTab } from "@/lib/tab-actions";
 import { parentForNewNode } from "@/lib/tree-targets";
 import { useT } from "@/i18n";
-import { isWindows } from "@/lib/platform";
+import { isMac, isWindows } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { TabContextMenu, type TabMenuRequest } from "./TabContextMenu";
 import { TabItem } from "./TabItem";
@@ -136,6 +136,16 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
     [activeId, createDoc],
   );
 
+  // Tauri's native drag region interprets a macOS title-bar double-click as a
+  // window zoom. Keep the second click away from its document-level listener so
+  // the blank strip still creates a document tab instead.
+  const keepBlankDoubleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!isMac || event.detail < 2) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('[role="tab"]')) return;
+    event.stopPropagation();
+  }, []);
+
   // The collapsed rail leaves the macOS traffic lights plus the expand button
   // in this top strip; tabs start after both.
   const leading = isWindows
@@ -146,13 +156,14 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
       ? "pl-2"
       : "pl-[116px]";
 
-  // The strip is a long-press window-drag surface. Do not add
-  // `data-tauri-drag-region` here: Tauri's native handler requires a direct hit,
-  // and the tablist covers this element, while window-drag.ts skips every
-  // descendant of a drag region. Tabs opt out of window dragging explicitly so
-  // this blank area can still move the window.
+  // The macOS overlay title bar makes the whole strip a native drag region.
+  // Tauri 2.13's "deep" mode starts the drag from blank descendants, while
+  // `role="tab"` is treated as interactive so TabItem keeps its own reorder
+  // drag. window-drag.ts skips every descendant of a drag region, so the blank
+  // strip never falls back to the laggy JS setPosition loop.
   return (
     <div
+      data-tauri-drag-region={isMac ? "deep" : undefined}
       className={cn(
         "relative z-30 flex h-9 shrink-0 items-stretch border-b border-border/70 bg-background",
         leading,
@@ -162,6 +173,8 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
         ref={scrollRef}
         role="tablist"
         aria-label={t("Document tabs")}
+        onMouseDown={keepBlankDoubleClick}
+        onMouseUp={keepBlankDoubleClick}
         onDoubleClick={onBlankDoubleClick}
         className="hide-scrollbar pointer-events-auto flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain pr-1"
       >

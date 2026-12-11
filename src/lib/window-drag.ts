@@ -9,9 +9,9 @@ import { PhysicalPosition } from "@tauri-apps/api/dpi";
  * `HOLD_MS` starts moving the window; moving earlier cancels, which keeps text
  * selection and drag-and-drop untouched.
  *
- * Interactive surfaces opt out with `data-no-window-drag`. Tabs also opt out
- * because dragging one reorders it; the empty part of the tab strip stays a
- * long-press surface so the window can still be moved from the title bar.
+ * Interactive surfaces opt out with `data-no-window-drag`. The document tab
+ * strip uses Tauri's native `data-tauri-drag-region="deep"` instead, so it never
+ * reaches this handler; `[role='tab']` remains as a second guard for tab drags.
  *
  * The window is moved from JS (`setPosition`) rather than through
  * `startDragging()`: the native call needs a live NSEvent and silently does
