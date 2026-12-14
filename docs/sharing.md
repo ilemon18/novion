@@ -180,6 +180,7 @@ The host accepts these workspace operations from a paired client:
 ### Images and assets
 
 - `save_asset`
+- `save_attachment`
 - `delete_asset`
 - `list_dir`
 
@@ -193,8 +194,8 @@ The host accepts these workspace operations from a paired client:
 This covers the workspace tree, folders, notes, note bodies, search, backlinks,
 assets, and version history.
 
-Images are loaded through a local proxy on the client. The client does not hold
-a copy of the host's workspace file tree or image files.
+Images and attachments are loaded through a local proxy on the client. The
+client does not hold a copy of the host's workspace file tree or asset files.
 
 ## Local-only / blocked actions
 

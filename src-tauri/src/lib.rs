@@ -70,6 +70,8 @@ pub fn run() {
             storage::use_local_storage,
             storage::reveal_storage_folder,
             assets::save_asset,
+            assets::save_attachment,
+            assets::open_attachment,
             assets::delete_asset,
             assets::list_dir,
             system::open_url,

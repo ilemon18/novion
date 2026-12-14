@@ -344,6 +344,14 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
             )
             .await?
         ),
+        "save_attachment" => value!(
+            crate::assets::save_attachment(
+                app.clone(),
+                arg(args, "nameHint")?,
+                arg(args, "dataBase64")?,
+            )
+            .await?
+        ),
         "delete_asset" => {
             value!(crate::assets::delete_asset(app.clone(), arg(args, "rel")?).await?)
         }
@@ -378,6 +386,7 @@ mod tests {
         assert!(is_mutating("save_doc"));
         assert!(is_mutating("delete_folder"));
         assert!(is_mutating("save_asset"));
+        assert!(is_mutating("save_attachment"));
         assert!(!is_mutating("read_doc"));
         assert!(!is_mutating("search_docs"));
     }

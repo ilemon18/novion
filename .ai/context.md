@@ -21,12 +21,12 @@
 | **Slash menu** | `src/components/editor/SlashMenu.tsx`, `extensions/slash-command.ts` |
 | **Block types** | `src/components/editor/slash-items.ts` (23 types) |
 | **Inline formatting** | `src/components/editor/EditorBubbleMenu.tsx` (portal + placement), `bubble/` — `body.tsx` (composition), `parts.tsx` (ToolButton/Panel/Sep), `blocks.tsx`, `colors.tsx`, `link.tsx`, `table.tsx`, `signature.ts` (re-render fingerprint) |
-| **Custom nodes** | `src/components/editor/extensions/` — `callout`, `toggle`, `toc`, `bookmark`, `math`, `image` (resize/caption), `code-block` (language picker) |
+| **Custom nodes** | `src/components/editor/extensions/` — `callout`, `toggle`, `toc`, `bookmark`, `attachment`, `math`, `image` (resize/caption), `code-block` (language picker) |
 | **Shortcuts** | `src/lib/keybindings.ts` (single registry; `shortcutHint()` feeds the palette) |
 | **Command palette** | `src/components/CommandPalette.tsx`, `src/lib/commands.ts` |
 | **Find / replace** | `src/components/editor/FindBar.tsx` |
 | **Version history** | `src/components/editor/VersionHistoryDialog.tsx`, `src-tauri/src/history.rs` |
-| **Image handling** | `src/components/editor/image-insert.ts` (paste/drop → asset://) |
+| **File handling** | `src/components/editor/image-insert.ts` (paste/drop → images + attachments), `extensions/attachment.ts` (file block, OS open) |
 | **Content transform** | `src/components/editor/doc-content.ts` (assets/... ↔ asset:// URL) |
 | **Save queue** | `src/lib/save-scheduler.ts` (debounce, single-flight, retry) |
 | **Workspace state** | `src/store/workspace.ts` (tree, CRUD actions, `rev` conflict refresh, fatal storage state) |
@@ -38,7 +38,7 @@
 | **Path logic** | `src-tauri/src/paths.rs` (~/Documents/Novion, id validation, path traversal protection, backup/corrupt paths, fail-closed iCloud resolver) |
 | **Workspace ops** | `src-tauri/src/workspace.rs` (workspace.json CRUD, `rev` CAS, `.bak` recovery, per-root async write lock) |
 | **Doc ops** | `src-tauri/src/docs.rs` (read/save; `doc_corrupt`/`doc_deleted` guards; mtime+len stamps plus body digest; per-document write lock; `.bak` recovery) |
-| **Asset ops** | `src-tauri/src/assets.rs` (save images; delayed `.trash` retirement; scans docs + history) |
+| **Asset ops** | `src-tauri/src/assets.rs` (save images + attachments; delayed `.trash` retirement; scans docs + history) |
 | **Notion sync** | `src-tauri/src/notion.rs` (token, HTTP, errors), `notion_blocks.rs` (TipTap → Notion), `notion_sync.rs` (one-way Novion → Notion mirror: incremental/forced body push, trash propagation, self-healing sync root, 已归档 folder) |
 | **Notion UI** | `src/components/settings/NotionSection.tsx`, `src/store/notion.ts` |
 | **MCP server** | `src-tauri/src/mcp.rs` (18 tools, stateless Streamable HTTP, bearer auth), `src-tauri/src/config.rs` (`mcpPort` / `mcpToken`), `src/components/settings/McpSection.tsx`, `src/lib/tauri.ts` |
@@ -122,9 +122,10 @@ Verify headlessly. Run only what covers the change:
 3. TipTap extension → add to `useEditor({ extensions: [...] })` if new node type
 
 ### Add Asset Type
-1. `image-insert.ts` → add MIME handling
-2. `assets.rs` → add file extension validation
-3. `doc-content.ts` → add URL transform if needed
+1. `image-insert.ts` → add MIME handling / editor node
+2. `assets.rs` → add file extension validation and `collect_asset_refs` handling
+3. `doc-content.ts` → add URL transform if the node stores `attrs.src`
+4. `markdown.rs` → Markdown/HTML export + `document_text` for search
 
 ## Critical Gotchas
 

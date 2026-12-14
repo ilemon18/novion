@@ -19,13 +19,14 @@ import {
   ListOrdered,
   ListTree,
   Minus,
+  Paperclip,
   Sigma,
   Quote,
   Table as TableIcon,
   Type,
 } from "lucide-react";
 import { t } from "@/i18n";
-import { pickImage } from "./image-insert";
+import { pickAttachment, pickImage } from "./image-insert";
 
 export interface SlashItem {
   id: string;
@@ -140,6 +141,17 @@ export const SLASH_ITEMS: SlashItem[] = [
     run: ({ editor, range }) => {
       chain(editor, range).run();
       void pickImage(editor);
+    },
+  },
+  {
+    id: "file",
+    title: "File attachment",
+    description: "PDF, document, archive or media",
+    keywords: ["file", "attachment", "pdf", "doc", "zip", "附件", "文件"],
+    icon: Paperclip,
+    run: ({ editor, range }) => {
+      chain(editor, range).run();
+      pickAttachment(editor);
     },
   },
   {

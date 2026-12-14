@@ -196,6 +196,41 @@ pub fn short_id() -> String {
     raw[..10].to_string()
 }
 
+/// Executable/script extensions are refused for note attachments. The editor
+/// hands an attachment to the OS on click, and a shared workspace can contain
+/// files the user did not choose themselves.
+const BLOCKED_ATTACHMENT_EXTENSIONS: &[&str] = &[
+    "app", "bat", "cmd", "com", "command", "cpl", "dmg", "exe", "hta", "jar", "js", "jse", "lnk",
+    "msi", "msix", "pkg", "ps1", "psm1", "reg", "scr", "sh", "url", "vb", "vbe", "vbs", "wsf",
+    "wsh",
+];
+
+/// A safe extension for a non-image attachment. Unlike [`extension_of`] this
+/// keeps the original extension instead of forcing `png`, so a PDF stays a PDF
+/// and the OS opens it with the right application.
+pub fn attachment_extension(name_hint: &str) -> AppResult<String> {
+    if name_hint.contains(['/', '\\']) {
+        return Err(AppError::invalid("附件名不能包含路径"));
+    }
+    let ext = name_hint
+        .rsplit('.')
+        .next()
+        .filter(|e| *e != name_hint)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let valid =
+        !ext.is_empty() && ext.len() <= 12 && ext.chars().all(|c| c.is_ascii_alphanumeric());
+    if !valid {
+        return Err(AppError::invalid("附件需要有效的文件扩展名"));
+    }
+    if BLOCKED_ATTACHMENT_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(AppError::invalid(format!(
+            "出于安全考虑，不能添加可执行文件或脚本：.{ext}"
+        )));
+    }
+    Ok(ext)
+}
+
 /// Normalise a user supplied file name into a safe extension.
 pub fn extension_of(name_hint: &str) -> String {
     let ext = name_hint
@@ -247,6 +282,17 @@ mod tests {
         let (local, icloud) = roots();
         let err = resolve_workspace_root(Storage::Icloud, local, icloud, false).unwrap_err();
         assert_eq!(err.code, "storage_unavailable");
+    }
+
+    #[test]
+    fn attachment_extensions_keep_common_documents_but_reject_scripts() {
+        assert_eq!(attachment_extension("Spec.PDF").unwrap(), "pdf");
+        assert_eq!(attachment_extension("archive.tar.gz").unwrap(), "gz");
+        assert_eq!(attachment_extension(".env").unwrap(), "env");
+        assert!(attachment_extension("README").is_err());
+        assert!(attachment_extension("installer.exe").is_err());
+        assert!(attachment_extension("run.JS").is_err());
+        assert!(attachment_extension("../escape.pdf").is_err());
     }
 
     #[test]

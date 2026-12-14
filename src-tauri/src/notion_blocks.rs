@@ -208,6 +208,17 @@ fn convert_node(node: &Value, depth: usize) -> Vec<BlockNode> {
             }]
         }
 
+        // The attachment bytes stay in Novion; Notion gets a readable marker
+        // instead of an empty paragraph, which is what the generic fallback
+        // would produce for an atom node with no children.
+        "attachment" => {
+            let name = node
+                .pointer("/attrs/name")
+                .and_then(Value::as_str)
+                .unwrap_or("Attachment");
+            vec![BlockNode::leaf(placeholder(&format!("Attachment: {name}")))]
+        }
+
         // a list item outside a list (defensive): keep its text
         "taskItem" | "listItem" => {
             let (text, rest) = split_leading_paragraph(content);
@@ -994,6 +1005,23 @@ mod tests {
         });
         let blocks = convert_doc(&doc);
         assert_eq!(blocks[0].block["image"][ASSET_MARKER], "assets/img_1.png");
+    }
+
+    #[test]
+    fn attachments_become_a_readable_notion_paragraph() {
+        let doc = json!({
+            "type": "doc",
+            "content": [{
+                "type": "attachment",
+                "attrs": { "src": "assets/att_a.pdf", "name": "Spec.pdf", "size": 12 }
+            }]
+        });
+        let blocks = convert_doc(&doc);
+        assert_eq!(blocks[0].block["type"], "paragraph");
+        let text = blocks[0].block["paragraph"]["rich_text"][0]["text"]["content"]
+            .as_str()
+            .unwrap_or("");
+        assert!(text.contains("Spec.pdf"), "{text}");
     }
 
     #[test]

@@ -160,10 +160,10 @@ config directory (`sharing.json`, `remote.json`, and `remote-identity/`).
   is `doc_deleted` (it is not recreated); a changed stamp is `doc_conflict`.
   `docs/<id>.json.bak` is the previous good body and `doc_corrupt` opens the
   recovery panel instead of an empty editor.
-- Images removed from a note move to `assets/.trash/<timestamp>/` for seven
-  days. Reference scanning includes `docs/` and `history/`, so restoring a
-  version can bring its images back. A full workspace backup includes
-  `history/` and skips `assets/.trash/`.
+- Images and attachments removed from a note move to
+  `assets/.trash/<timestamp>/` for seven days. Reference scanning includes
+  `docs/` and `history/`, so restoring a version can bring its files back. A
+  full workspace backup includes `history/` and skips `assets/.trash/`.
 - If iCloud is selected but unavailable, the app fails closed with
   `storage_unavailable`; **Use local storage** is an explicit, separate choice.
 

@@ -497,8 +497,8 @@ pub(crate) async fn save_doc_at(paths: &Paths, req: SaveRequest<'_>) -> AppResul
 
     let doc_refs = assets::collect_asset_refs(&doc.content);
 
-    // Images dropped from the body are moved aside, not deleted: undo and
-    // version-history restore may still point at them.
+    // Assets (images and attachments) dropped from the body are moved aside,
+    // not deleted: undo and version-history restore may still point at them.
     let previous_refs = previous
         .as_ref()
         .map(|d| assets::collect_asset_refs(&d.content))

@@ -81,6 +81,12 @@ function blockLines(node: PMNode, indent: string, out: string[]): void {
     if (alt) out.push(indent + alt);
     return;
   }
+  if (name === "attachment") {
+    // plain-text targets cannot carry the file, but the name is still useful
+    const label = String(node.attrs.name ?? "").trim();
+    if (label) out.push(`${indent}📎 ${label}`);
+    return;
+  }
   if (node.isText) {
     for (const line of node.textContent.split("\n")) out.push(indent + line);
     return;

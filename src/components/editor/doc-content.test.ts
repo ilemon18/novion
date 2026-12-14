@@ -6,6 +6,16 @@ const docWith = (src: string) => ({
   content: [{ type: "image", attrs: { src, width: 100, caption: "" } }],
 });
 
+const docWithAttachment = (src: string) => ({
+  type: "doc",
+  content: [
+    {
+      type: "attachment",
+      attrs: { src, name: "Spec.pdf", size: 12, mime: "application/pdf" },
+    },
+  ],
+});
+
 const srcOf = (content: unknown) =>
   ((content as { content: { attrs: { src: string } }[] }).content[0].attrs.src);
 
@@ -39,6 +49,16 @@ describe("relativizeContent", () => {
       "/Users/me/Documents/Novion",
     );
     expect(srcOf(elsewhere)).toBe("asset://localhost/Users/me/other/assets/x.png");
+  });
+
+  it("rewrites attachment paths the same way as images", () => {
+    const base = "http://127.0.0.1:32100/s/secret";
+    expect(srcOf(absolutizeContent(docWithAttachment("assets/att_a.pdf"), base))).toBe(
+      `${base}/assets/att_a.pdf`,
+    );
+    expect(srcOf(relativizeContent(docWithAttachment(`${base}/assets/att_a.pdf`), base))).toBe(
+      "assets/att_a.pdf",
+    );
   });
 
   it("maps remote workspace assets through the local proxy base", () => {

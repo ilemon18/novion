@@ -5,9 +5,14 @@ use tauri::{AppHandle, Runtime};
 use crate::atomic::write_atomic;
 use crate::error::{AppError, AppResult};
 use crate::models::{now_ms, AssetRef};
-use crate::paths::{extension_of, short_id, to_display, workspace_root, Paths};
+use crate::paths::{
+    attachment_extension, extension_of, short_id, to_display, workspace_root, Paths,
+};
 
 const MAX_ASSET_BYTES: usize = 32 * 1024 * 1024;
+/// Attachments are not re-encoded; the limit is about the base64 IPC payload
+/// staying within a desktop webview's comfortable heap budget.
+const MAX_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
 
 /// Decodes `%XX` escapes so a percent-encoded asset URL can be matched like the
 /// on-disk form. Invalid escapes are kept literally.
@@ -50,7 +55,11 @@ fn normalize_asset_ref(raw: &str, must_start: bool) -> Option<String> {
     Some(rel.to_string())
 }
 
-/// Every `assets/...` path referenced by an image node in a document body.
+/// Every `assets/...` path referenced by an image or attachment node.
+///
+/// This is the single index used by save-time retirement, version-history
+/// protection and export asset copying, so a new asset-bearing node must be
+/// added here or its files will be treated as garbage.
 pub fn collect_asset_refs(content: &Value) -> Vec<String> {
     fn walk(value: &Value, out: &mut Vec<String>) {
         match value {
@@ -60,17 +69,20 @@ pub fn collect_asset_refs(content: &Value) -> Vec<String> {
                 }
             }
             Value::Object(map) => {
-                let is_image = map.get("type").and_then(Value::as_str) == Some("image");
-                if is_image {
+                let kind = map.get("type").and_then(Value::as_str);
+                if kind == Some("image") || kind == Some("attachment") {
                     if let Some(attrs) = map.get("attrs").and_then(Value::as_object) {
                         if let Some(src) = attrs.get("src").and_then(Value::as_str) {
                             if let Some(rel) = normalize_asset_ref(src, false) {
                                 out.push(rel);
                             }
                         }
-                        if let Some(alt) = attrs.get("alt").and_then(Value::as_str) {
-                            if let Some(rel) = normalize_asset_ref(alt, true) {
-                                out.push(rel);
+                        // Older image nodes stored the workspace path in `alt`.
+                        if kind == Some("image") {
+                            if let Some(alt) = attrs.get("alt").and_then(Value::as_str) {
+                                if let Some(rel) = normalize_asset_ref(alt, true) {
+                                    out.push(rel);
+                                }
                             }
                         }
                     }
@@ -273,6 +285,30 @@ pub async fn purge_asset_trash(paths: &Paths, days: u64) {
     }
 }
 
+/// Accepts both raw base64 and a full `data:*;base64,...` payload.
+fn decode_base64_payload(data_base64: &str) -> AppResult<Vec<u8>> {
+    let trimmed = data_base64.trim();
+    let payload = trimmed
+        .split_once("base64,")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    let bytes = STANDARD
+        .decode(payload)
+        .map_err(|e| AppError::invalid(format!("文件数据解码失败：{e}")))?;
+    if bytes.is_empty() {
+        return Err(AppError::invalid("文件内容为空"));
+    }
+    Ok(bytes)
+}
+
+fn asset_ref(paths: &Paths, rel: String) -> AssetRef {
+    let path = paths.root.join(&rel);
+    AssetRef {
+        rel,
+        abs: to_display(&path),
+    }
+}
+
 /// Persist pasted / dropped image bytes under `assets/`.
 #[tauri::command]
 pub async fn save_asset<R: Runtime>(
@@ -283,33 +319,57 @@ pub async fn save_asset<R: Runtime>(
     let paths = Paths::new(workspace_root(&app)?);
     paths.ensure_dirs().await?;
 
-    // accept either raw base64 or a `data:image/png;base64,...` payload
-    let trimmed = data_base64.trim();
-    let payload = trimmed
-        .split_once("base64,")
-        .map(|(_, rest)| rest)
-        .unwrap_or(trimmed);
-
-    let bytes = STANDARD
-        .decode(payload)
-        .map_err(|e| AppError::invalid(format!("图片数据解码失败：{e}")))?;
-    if bytes.is_empty() {
-        return Err(AppError::invalid("图片内容为空"));
-    }
+    let bytes = decode_base64_payload(&data_base64)?;
     if bytes.len() > MAX_ASSET_BYTES {
         return Err(AppError::invalid("图片超过 32MB，请压缩后再插入"));
     }
 
     let ext = extension_of(&name_hint);
-    let id = format!("img_{}", short_id());
-    let rel = format!("assets/{id}.{ext}");
-    let path = paths.root.join(&rel);
+    let rel = format!("assets/img_{}.{ext}", short_id());
+    write_atomic(&paths.root.join(&rel), &bytes).await?;
+    Ok(asset_ref(&paths, rel))
+}
 
-    write_atomic(&path, &bytes).await?;
-    Ok(AssetRef {
-        rel,
-        abs: to_display(&path),
-    })
+/// Persist a non-image attachment under `assets/`.
+///
+/// The original file name is kept only in the editor node (`attachment.name`);
+/// the stored name is an opaque id plus a validated extension. That keeps path
+/// traversal and platform-specific file-name rules out of the asset folder.
+#[tauri::command]
+pub async fn save_attachment<R: Runtime>(
+    app: AppHandle<R>,
+    name_hint: String,
+    data_base64: String,
+) -> AppResult<AssetRef> {
+    let paths = Paths::new(workspace_root(&app)?);
+    paths.ensure_dirs().await?;
+
+    let ext = attachment_extension(&name_hint)?;
+    let bytes = decode_base64_payload(&data_base64)?;
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err(AppError::invalid("附件超过 50MB，无法添加"));
+    }
+
+    let rel = format!("assets/att_{}.{ext}", short_id());
+    write_atomic(&paths.root.join(&rel), &bytes).await?;
+    Ok(asset_ref(&paths, rel))
+}
+
+/// Hands one stored attachment to the OS. Only workspace asset paths are
+/// accepted, so the webview cannot use this command to open arbitrary files.
+#[tauri::command]
+pub async fn open_attachment<R: Runtime>(app: AppHandle<R>, rel: String) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let paths = Paths::new(workspace_root(&app)?);
+    let path = paths.asset_file(&rel)?;
+    if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        return Err(AppError::not_found("附件文件不存在"));
+    }
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::wrap("打开附件失败", e))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -415,6 +475,21 @@ mod tests {
             ]
         }));
         assert_eq!(refs, vec!["assets/b.png", "assets/win.png"]);
+    }
+
+    #[test]
+    fn attachment_refs_are_collected_for_gc_and_export() {
+        let refs = collect_asset_refs(&json!({
+            "type": "doc",
+            "content": [
+                { "type": "attachment", "attrs": {
+                    "src": "assets/att_a.pdf", "name": "Spec.pdf", "size": 12 } },
+                { "type": "attachment", "attrs": {
+                    "src": "asset://localhost/Users/me/Documents/Novion/assets/att_b.zip",
+                    "name": "Bundle.zip" } }
+            ]
+        }));
+        assert_eq!(refs, vec!["assets/att_a.pdf", "assets/att_b.zip"]);
     }
 
     #[test]

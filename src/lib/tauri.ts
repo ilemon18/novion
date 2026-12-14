@@ -437,6 +437,14 @@ export const api = {
   backlinks: (id: string) => workspaceInvoke<Backlink[]>("backlinks_doc", { id }),
   saveAsset: (nameHint: string, dataBase64: string) =>
     workspaceInvoke<AssetRef>("save_asset", { nameHint, dataBase64 }),
+  /** Stores a non-image attachment in `assets/` and returns its portable path. */
+  saveAttachment: (nameHint: string, dataBase64: string) =>
+    workspaceInvoke<AssetRef>("save_attachment", { nameHint, dataBase64 }),
+  /** Opens a local attachment with the OS default application. */
+  openAttachment: (rel: string) => {
+    if (remoteSession) return Promise.reject(remoteUnsupported());
+    return invoke<void>("open_attachment", { rel });
+  },
   deleteAsset: (rel: string) => workspaceInvoke<void>("delete_asset", { rel }),
   listDir: (rel: string) => workspaceInvoke<string[]>("list_dir", { rel }),
   /** Writes one document as md / html / json into ~/Downloads/Novion. */

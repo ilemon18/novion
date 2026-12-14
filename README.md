@@ -46,6 +46,9 @@ Let local AI clients search, read, edit, and organize notes and folders through 
 
 See [docs/mcp.md](docs/mcp.md) for client setup and the full tool reference.
 
+### Attachments
+Attach PDFs, office documents, archives and media to a note. Files stay in your local workspace, open with the system application, and travel with Markdown/HTML exports and full backups. Executable and script extensions are refused.
+
 ### Distraction-free
 A clean writing space with light and dark modes and built-in color themes.
 

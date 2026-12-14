@@ -123,6 +123,28 @@ fn image_md(node: &Value, asset_prefix: &str) -> String {
     format!("![{alt}]({asset_prefix}{src})")
 }
 
+/// The user-facing name of an attachment, falling back to the stored file name.
+fn attachment_name(node: &Value) -> String {
+    let name = attr_str(node, "name").trim();
+    if !name.is_empty() {
+        return name.replace(['[', ']'], "");
+    }
+    attr_str(node, "src")
+        .rsplit('/')
+        .next()
+        .unwrap_or("attachment")
+        .to_string()
+}
+
+/// A normal Markdown link, so the attachment travels with the exported folder.
+fn attachment_md(node: &Value, asset_prefix: &str) -> String {
+    let src = attr_str(node, "src").trim();
+    if src.is_empty() {
+        return String::new();
+    }
+    format!("[{}]({asset_prefix}{src})", attachment_name(node))
+}
+
 // ------------------------------------------------------------------ markdown
 
 fn inline_md(nodes: &[Value], prefix: &str) -> String {
@@ -443,6 +465,14 @@ fn block_md(node: &Value, indent: usize, prefix: &str) -> Option<String> {
         }
         "horizontalRule" => Some("---".to_string()),
         "image" => Some(image_md(node, prefix)),
+        "attachment" => {
+            let link = attachment_md(node, prefix);
+            if link.is_empty() {
+                None
+            } else {
+                Some(link)
+            }
+        }
         "table" => {
             let rendered = table_md(kids, prefix);
             if rendered.trim().is_empty() {
@@ -703,6 +733,19 @@ fn block_html(node: &Value, prefix: &str) -> String {
             esc_html(attr_str(node, "src")),
             esc_html(attr_str(node, "alt"))
         ),
+        "attachment" => {
+            let src = attr_str(node, "src").trim();
+            if src.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<p class=\"attachment\"><a href=\"{}{}\" download>{}</a></p>",
+                    esc_html(prefix),
+                    esc_html(src),
+                    esc_html(&attachment_name(node))
+                )
+            }
+        }
         "table" => table_html(kids, prefix),
         "callout" => {
             let kind = callout_kind(attr_str(node, "kind"));
@@ -814,6 +857,11 @@ th { background: var(--code-bg); font-weight: 600; }
 .callout-tip { border-left-color: #2f9e5f; background: rgba(47, 158, 95, 0.09); }
 .callout > *:first-child { margin-top: 0; }
 .callout > *:last-child { margin-bottom: 0; }
+.attachment a {
+  display: inline-block; padding: 0.35em 0.6em; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--code-bg); color: var(--fg);
+  text-decoration: none; font-weight: 600;
+}
 details { margin: 0.7em 0; }
 summary { cursor: pointer; font-weight: 600; }
 "#;
@@ -867,6 +915,9 @@ pub fn document_text(content: &Value) -> String {
         let kind = node_type(node);
         if kind == "image" {
             out.push_str(" [图片] ");
+        }
+        if kind == "attachment" {
+            out.push_str(&format!(" {} ", attachment_name(node)));
         }
         if let Some(text) = node.get("text").and_then(Value::as_str) {
             out.push_str(text);
@@ -2145,6 +2196,28 @@ mod tests {
         assert!(md.contains("> 引用"), "{md}");
         assert!(md.contains("\n---\n"), "{md}");
         assert!(md.ends_with("![图](assets/img_a.png)\n"), "{md}");
+    }
+
+    #[test]
+    fn attachments_export_as_links_and_stay_searchable() {
+        let doc = json!({
+            "type": "doc",
+            "content": [{
+                "type": "attachment",
+                "attrs": { "src": "assets/att_a.pdf", "name": "Spec.pdf", "size": 12 }
+            }]
+        });
+        assert_eq!(to_markdown(&doc, ""), "[Spec.pdf](assets/att_a.pdf)\n");
+        assert_eq!(
+            to_markdown(&doc, "../"),
+            "[Spec.pdf](../assets/att_a.pdf)\n"
+        );
+        let html = html_document("T", &doc);
+        assert!(
+            html.contains("<a href=\"assets/att_a.pdf\" download>Spec.pdf</a>"),
+            "{html}"
+        );
+        assert!(document_text(&doc).contains("Spec.pdf"));
     }
 
     #[test]

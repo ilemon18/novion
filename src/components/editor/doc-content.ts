@@ -11,17 +11,18 @@ function isJson(value: unknown): value is Json {
 }
 
 /**
- * Walks TipTap-style JSON and rewrites `image.attrs.src`.
+ * Walks TipTap-style JSON and rewrites `attrs.src` on image and attachment
+ * nodes.
  *
  * Returns the *same reference* when nothing was rewritten. Documents without
- * images (the overwhelming majority) therefore travel through this function
- * without any copying at all, and an unchanged image keeps its object identity.
+ * assets (the overwhelming majority) therefore travel through this function
+ * without any copying at all, and an unchanged asset keeps its object identity.
  */
-function mapImageSrc(node: unknown, fn: (src: string) => string): unknown {
+function mapAssetSrc(node: unknown, fn: (src: string) => string): unknown {
   if (Array.isArray(node)) {
     let out: unknown[] | null = null;
     for (let i = 0; i < node.length; i += 1) {
-      const next = mapImageSrc(node[i], fn);
+      const next = mapAssetSrc(node[i], fn);
       if (next !== node[i]) {
         out ??= node.slice();
         out[i] = next;
@@ -31,7 +32,11 @@ function mapImageSrc(node: unknown, fn: (src: string) => string): unknown {
   }
   if (!isJson(node)) return node;
 
-  if (node.type === "image" && isJson(node.attrs) && typeof node.attrs.src === "string") {
+  if (
+    (node.type === "image" || node.type === "attachment") &&
+    isJson(node.attrs) &&
+    typeof node.attrs.src === "string"
+  ) {
     const src = node.attrs.src;
     const next = fn(src);
     if (next === src) return node;
@@ -40,7 +45,7 @@ function mapImageSrc(node: unknown, fn: (src: string) => string): unknown {
 
   let out: Json | null = null;
   for (const [key, value] of Object.entries(node)) {
-    const next = mapImageSrc(value, fn);
+    const next = mapAssetSrc(value, fn);
     if (next !== value) {
       out ??= { ...node };
       out[key] = next;
@@ -59,12 +64,12 @@ export function absolutizeContent(content: unknown, root: string): unknown {
   if (!root) return content;
   if (/^https?:\/\//i.test(root)) {
     const base = root.replace(/\/+$/, "");
-    return mapImageSrc(content, (src) => {
+    return mapAssetSrc(content, (src) => {
       if (!src || REMOTE_RE.test(src)) return src;
       return `${base}/${src.replace(/^\.?[\\/]/, "")}`;
     });
   }
-  return mapImageSrc(content, (src) => {
+  return mapAssetSrc(content, (src) => {
     if (!src || REMOTE_RE.test(src)) return src;
     return convertFileSrc(`${root}/${src.replace(/^\.?[\\/]/, "")}`);
   });
@@ -75,7 +80,7 @@ export function relativizeContent(content: unknown, root: string): unknown {
   if (!root) return content;
   if (/^https?:\/\//i.test(root)) {
     const base = root.replace(/\/+$/, "") + "/";
-    return mapImageSrc(content, (src) =>
+    return mapAssetSrc(content, (src) =>
       src.startsWith(base) ? src.slice(base.length) : src,
     );
   }
@@ -87,7 +92,7 @@ export function relativizeContent(content: unknown, root: string): unknown {
   // travelling with it.
   const base = toSlashes(root).replace(/^\/+|\/+$/g, "");
   const prefix = `${base}/`;
-  return mapImageSrc(content, (src) => {
+  return mapAssetSrc(content, (src) => {
     const match = src.match(ASSET_URL_RE);
     if (!match) return src;
     let abs = match[1];

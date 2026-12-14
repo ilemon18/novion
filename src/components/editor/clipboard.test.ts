@@ -23,6 +23,10 @@ const schema = new Schema({
       attrs: { checked: { default: false } },
     },
     image: { group: "block", attrs: { alt: { default: "" } } },
+    attachment: {
+      group: "block",
+      attrs: { name: { default: "" }, src: { default: "" } },
+    },
   },
 });
 
@@ -121,6 +125,15 @@ describe("fragmentToText", () => {
         paragraph("第二行"),
       ],
       "第一行\n图片描述\n第二行",
+    ],
+    [
+      "keeps the attachment name in plain-text copies",
+      [
+        paragraph("资料"),
+        schema.node("attachment", { name: "Spec.pdf", src: "assets/att_a.pdf" }),
+        paragraph("结束"),
+      ],
+      "资料\n📎 Spec.pdf\n结束",
     ],
   ];
 

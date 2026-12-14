@@ -35,7 +35,8 @@ import { Bookmark } from "./extensions/bookmark";
 import { BlockMath, InlineMath } from "./extensions/math";
 import { CodeBlockView } from "./extensions/code-block";
 import { PlainImage, ResizableImage } from "./extensions/image";
-import { insertImageFiles } from "./image-insert";
+import { Attachment } from "./extensions/attachment";
+import { insertFiles } from "./image-insert";
 import { copySelection } from "./clipboard";
 import { SlashMenu } from "./SlashMenu";
 import { EditorBubbleMenu } from "./EditorBubbleMenu";
@@ -199,6 +200,7 @@ export function DocEditor({
         TaskList,
         TaskItem.configure({ nested: true }),
         ImageNode,
+        Attachment,
         Underline,
         Highlight.configure({ multicolor: true }),
         // text colour rides on a `textStyle` mark; both must be registered
@@ -324,12 +326,12 @@ export function DocEditor({
             return true;
           }
 
-          const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
-            f.type.startsWith("image/"),
-          );
+          // Images become image blocks; every other dropped/pasted file becomes
+          // an attachment. Both share the same asset store.
+          const files = Array.from(event.clipboardData?.files ?? []);
           if (files.length) {
             event.preventDefault();
-            void insertImageFiles(ed, files).catch((err) =>
+            void insertFiles(ed, files).catch((err) =>
               onErrorRef.current?.(String((err as Error)?.message ?? err)),
             );
             return true;
@@ -360,15 +362,13 @@ export function DocEditor({
         },
         handleDrop: (view, event, _slice, moved) => {
           if (moved) return false;
-          const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
-            f.type.startsWith("image/"),
-          );
+          const files = Array.from(event.dataTransfer?.files ?? []);
           if (!files.length) return false;
           event.preventDefault();
           const ed = editorRef.current;
           if (!ed) return true;
           const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
-          void insertImageFiles(ed, files, pos).catch((err) =>
+          void insertFiles(ed, files, pos).catch((err) =>
             onErrorRef.current?.(String((err as Error)?.message ?? err)),
           );
           return true;

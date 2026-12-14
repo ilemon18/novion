@@ -1153,6 +1153,99 @@ body.is-resizing-image .tiptap {
   color: var(--color-muted-foreground);
 }
 
+/* ---------- attachment block ---------- */
+.tiptap .attachment-block {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0.7em 0;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-card);
+}
+.tiptap .attachment-block.ProseMirror-selectednode {
+  outline: 1.5px solid var(--color-brand);
+  outline-offset: 1px;
+}
+.tiptap .attachment-ext {
+  display: flex;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-background);
+  color: var(--color-muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.tiptap .attachment-info {
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+.tiptap .attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.94em;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.tiptap .attachment-meta {
+  margin-top: 1px;
+  font-family: var(--font-mono);
+  font-size: 0.74em;
+  line-height: 1.4;
+  color: var(--color-muted-foreground);
+}
+.tiptap .attachment-open {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-background);
+  color: var(--color-muted-foreground);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.tiptap .attachment-open:hover {
+  background: var(--color-accent);
+  color: var(--color-foreground);
+}
+.tiptap .attachment-remove {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  background: var(--color-popover);
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+.tiptap .attachment-block:hover .attachment-remove,
+.tiptap .attachment-block[data-selected="true"] .attachment-remove {
+  opacity: 1;
+}
+.tiptap .attachment-remove:hover {
+  color: var(--color-destructive);
+}
+
 /* ---------- bookmark card ---------- */
 .tiptap .bookmark-block {
   position: relative;
