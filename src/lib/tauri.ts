@@ -630,6 +630,8 @@ export const api = {
   updateInstall: (version: string) => invoke<InstallOutcome>("update_install", { version }),
   /** Reads (and clears) the marker an install attempt leaves behind. */
   updateStartupReport: () => invoke<UpdateReport | null>("update_startup_report"),
+  /** true = a debug build: launch-time update work is skipped (manual checks still work) */
+  isDebugBuild: () => invoke<boolean>("is_debug_build"),
 };
 
 let rootCache: string | null = null;

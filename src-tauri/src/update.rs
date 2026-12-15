@@ -955,6 +955,14 @@ pub async fn update_startup_report<R: Runtime>(
     }))
 }
 
+/// Build mode for the frontend. Debug builds (tauri dev, `--debug` bundles) keep
+/// Settings → About as the only update entry: no launch-time check, no report.
+/// A user-requested check from that page is unaffected.
+#[tauri::command]
+pub fn is_debug_build() -> bool {
+    cfg!(debug_assertions)
+}
+
 fn reveal<R: Runtime>(app: &AppHandle<R>, path: &Path) -> AppResult<()> {
     use tauri_plugin_opener::OpenerExt;
     app.opener()

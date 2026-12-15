@@ -1262,8 +1262,10 @@ mod tests {
         let mut ws = Workspace::default();
         ensure_builtin(&mut ws);
         ws.nodes.push(node("d_live", NodeKind::Doc, None, 0));
-        ws.nodes.push(node("d_old", NodeKind::Doc, Some(TRASH_ID), 0));
-        ws.nodes.push(node("d_new", NodeKind::Doc, Some(TRASH_ID), 1));
+        ws.nodes
+            .push(node("d_old", NodeKind::Doc, Some(TRASH_ID), 0));
+        ws.nodes
+            .push(node("d_new", NodeKind::Doc, Some(TRASH_ID), 1));
         let now = 100 * DAY;
         find_mut(&mut ws.nodes, "d_old").unwrap().trashed_at = Some(now - 31 * DAY);
         find_mut(&mut ws.nodes, "d_new").unwrap().trashed_at = Some(now - 1 * DAY);
@@ -1297,5 +1299,4 @@ mod tests {
 
         let _ = tokio::fs::remove_dir_all(&paths.root).await;
     }
-
 }

@@ -1,38 +1,15 @@
 # AI Documentation Guide
 
-## For AI Agents
+`context.md` is the entry point: file map, core rules, gotchas, and the update
+flow. Read it every session; read `docs/` only when the task is about that
+subsystem.
 
-**Start here**: Read `context.md` (~14KB, 259 lines) - it has:
-- File navigation map (where everything is)
-- Core rules (must-follow conventions)
-- Verification policy (automated checks only; no GUI unless asked)
-- Common task patterns
-- Critical gotchas
-
-**Don't**: Read all docs at session start (wastes tokens)
-
-## For Human Developers
-
-Start with `../README.md` for full project overview.
-
-## Document Sizes
-
-| File | Size | Lines | Purpose |
-|------|------|-------|---------|
-| `context.md` | 14KB | 259 | Entry point (read every session) |
-
-**Total**: ~14KB / 259 lines
+For humans, start with `../README.md`.
 
 ## Maintenance
 
-**Update when**:
-- Major refactor → Update `context.md` architecture
-- New module → Add to `context.md` file map
-- New gotcha → Add to `context.md` warnings
-- Command changes → Update IPC pattern
-
-**Keep lean**: trim stale sections when editing; do not let `context.md` grow without bound
-
----
-
-This `.ai/` directory provides AI-optimized context. Compatible with Claude / GPT-4 / Cursor / Copilot / Windsurf.
+- New module / feature → add one row to the context file map.
+- New gotcha → add one bullet under "Critical Gotchas".
+- Changed command or verification rule → update the one line that points at
+  `AGENTS.md`; do not duplicate its rules here.
+- Keep it lean: trim stale sections when editing instead of appending.

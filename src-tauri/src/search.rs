@@ -114,7 +114,11 @@ fn disk_index() -> &'static Mutex<Option<DiskIndex>> {
 /// local and iCloud storage never reuses another workspace's text.
 fn index_file_name(root: &str) -> String {
     let digest = Sha256::digest(root.as_bytes());
-    let hex: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+    let hex: String = digest
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     format!("{hex}.json")
 }
 
@@ -136,10 +140,7 @@ fn index_path<R: Runtime>(app: &AppHandle<R>, root: &str) -> Option<PathBuf> {
 
 /// The current entries for this workspace, loading the disk file on the first
 /// call after launch. Clones are cheap: the text is shared through `Arc`.
-async fn ensure_loaded<R: Runtime>(
-    app: &AppHandle<R>,
-    paths: &Paths,
-) -> HashMap<String, MemEntry> {
+async fn ensure_loaded<R: Runtime>(app: &AppHandle<R>, paths: &Paths) -> HashMap<String, MemEntry> {
     let root = paths.root.to_string_lossy().to_string();
     if let Ok(guard) = disk_index().lock() {
         if let Some(existing) = guard.as_ref() {
@@ -1042,5 +1043,4 @@ mod tests {
         let bytes = serde_json::to_vec(&newer).unwrap();
         assert!(parse_index(&bytes, "/a/Novion").is_none());
     }
-
 }

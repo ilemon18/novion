@@ -121,6 +121,28 @@ describe("Novion Paper theme", () => {
     expect(useUi.getState().docFont).toBe("system");
   });
 
+  it("keeps automatic updates off until the user opts in", async () => {
+    const storage = memoryStorage();
+    const first = await loadUi(storage);
+    expect(first.useUi.getState().autoUpdate).toBe(false);
+
+    first.useUi.getState().setAutoUpdate(true);
+    expect(storage.getItem("novion:auto-update")).toBe("1");
+
+    vi.resetModules();
+    const second = await import("./ui");
+    expect(second.useUi.getState().autoUpdate).toBe(true);
+
+    second.useUi.getState().setAutoUpdate(false);
+    expect(storage.getItem("novion:auto-update")).toBe("0");
+  });
+
+  it("falls back to off for an unrecognised stored auto-update value", async () => {
+    const storage = memoryStorage({ "novion:auto-update": "yes" });
+    const { useUi } = await loadUi(storage);
+    expect(useUi.getState().autoUpdate).toBe(false);
+  });
+
   it("keeps document tabs off for new and older profiles", async () => {
     const fresh = memoryStorage();
     const first = await loadUi(fresh);

@@ -337,5 +337,4 @@ mod tests {
         assert_eq!(targets, vec!["d_embed"]);
         assert!(snippets.contains_key("d_embed"));
     }
-
 }

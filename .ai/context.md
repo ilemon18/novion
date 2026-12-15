@@ -15,11 +15,12 @@
 | **Sidebar UI** | `src/components/sidebar/Sidebar.tsx`, `TreeList.tsx`, `TreeRow.tsx` |
 | **Sidebar menus** | `src/components/sidebar/node-actions.ts` (one action list for `⋮` + right-click), `NodeContextMenu.tsx`, `src/components/ui/float-menu.tsx` (fixed-position, no popper) |
 | **New-node targets** | `src/lib/tree-targets.ts` (system groups / trash / archive never host new nodes) |
-| **In-app updates** | `src-tauri/src/update.rs` (GitHub Releases check/download/install), `src/store/update.ts` (state machine), `src/lib/update-view.ts` (one status → label/icon/tone mapping, shared by both buttons), `src/components/editor/UpdateButton.tsx` |
+| **In-app updates** | `src-tauri/src/update.rs` (GitHub Releases check/download/install), `src/store/update.ts` (state machine + opt-in auto check/download), `src/lib/update-view.ts` (one status → label/icon/tone mapping), `src/components/editor/UpdateButton.tsx`, `src/components/settings/AboutSection.tsx` (the "Automatic updates" switch) |
 | **Editor UI** | `src/components/editor/DocView.tsx`, `DocEditor.tsx`, `DocTitle.tsx`, `DocRecovery.tsx` (corrupt-document recovery panel) |
+| **Comments** | `src-tauri/src/comments.rs` (per-doc threads, remote-routed), `src/store/comments.ts`, `src/components/editor/CommentsPanel.tsx`, `src/lib/comment-anchor.ts` (anchor → range mapping) |
 | **Document tabs** | `src/components/editor/tabs/` (`DocTabHost`, `TabBar`, `TabItem`, `TabContextMenu`), `src/store/tabs.ts`, `src/lib/tabs-state.ts`, `src/lib/tab-actions.ts` |
 | **Slash menu** | `src/components/editor/SlashMenu.tsx`, `extensions/slash-command.ts` |
-| **Block types** | `src/components/editor/slash-items.ts` (23 types) |
+| **Block types** | `src/components/editor/slash-items.ts` (`SLASH_ITEMS` registry) |
 | **Inline formatting** | `src/components/editor/EditorBubbleMenu.tsx` (portal + placement), `bubble/` — `body.tsx` (composition), `parts.tsx` (ToolButton/Panel/Sep), `blocks.tsx`, `colors.tsx`, `link.tsx`, `table.tsx`, `signature.ts` (re-render fingerprint) |
 | **Custom nodes** | `src/components/editor/extensions/` — `callout`, `toggle`, `toc`, `bookmark`, `attachment`, `math`, `image` (resize/caption), `code-block` (language picker) |
 | **Shortcuts** | `src/lib/keybindings.ts` (single registry; `shortcutHint()` feeds the palette) |
@@ -31,7 +32,7 @@
 | **Save queue** | `src/lib/save-scheduler.ts` (debounce, single-flight, retry) |
 | **Workspace state** | `src/store/workspace.ts` (tree, CRUD actions, `rev` conflict refresh, fatal storage state) |
 | **Storage unavailable UI** | `src/components/StorageUnavailable.tsx` (blocking iCloud-unavailable screen; explicit local fallback) |
-| **UI state** | `src/store/ui.ts` (theme mode + palette, interface font (`--font-ui`, shell + document), body size, feature flags, sidebar width, dialogs) |
+| **UI state** | `src/store/ui.ts` (theme mode, locale, interface font (`--font-ui`, shell + document), body size, feature flags, `autoUpdate` preference, sidebar width, dialogs) |
 | **IPC layer** | `src/lib/tauri.ts` (typed invoke wrappers) |
 | **Data models** | `src-tauri/src/models.rs` (camelCase serialization) |
 | **Rust commands** | `src-tauri/src/lib.rs` (registration) |
@@ -55,7 +56,7 @@
 - **Performance**: Input path must not trigger React re-renders
 
 ### Backend
-- **Async**: All file ops use `tokio::fs`, all commands are `async`
+- **Async**: File-touching commands are `async` and use `tokio::fs`
 - **Atomicity**: All writes via `atomic.rs` (temp → flush+sync_all → rename)
 - **Path safety**: NO hardcoded paths, derive from `document_dir()`, validate ids
 - **Errors**: Always `Result<T, AppError>`, NO `unwrap()`/`expect()`
@@ -83,29 +84,12 @@ export async function myCommand(param: string): Promise<Data> {
 }
 ```
 
-## Verification & Testing
+## Verification
 
-Verify headlessly. Run only what covers the change:
-
-| Changed | Run |
-|---------|-----|
-| TS/React UI code | `pnpm build` (tsc --noEmit + vite build) |
-| Frontend logic | `pnpm test` (vitest) |
-| Rust (`src-tauri/`), iterating | `cargo check --tests --manifest-path src-tauri/Cargo.toml` |
-| Rust (`src-tauri/`), final pass | `cargo test --lib --manifest-path src-tauri/Cargo.toml` |
-| User-facing strings | `pnpm check:i18n` |
-
-### Do not GUI-test by default
-
-- **No app launch unless asked**: do not run `pnpm app:dev` / `pnpm app:build`,
-  and do not drive the UI (clicks, screenshots, Playwright, tauri-driver,
-  cua-driver) unless the user explicitly requests GUI or manual testing.
-- Hand-off evidence is the automated result: report the commands you ran and
-  anything you skipped.
-- If something truly cannot be verified headlessly, state why and ask before
-  opening the app.
-- When GUI testing *is* requested: exercise the named flow with `pnpm app:dev`,
-  then stop the process. Never launch from `src-tauri/target/`.
+Follow `AGENTS.md`: headless only, run what covers the change
+(`pnpm build`, `pnpm test`, `pnpm check:i18n`, Rust
+`cargo check --tests` while iterating and `cargo test --lib` as the final pass).
+No app launch or UI driving unless the user asks.
 
 ## Common Tasks
 
@@ -152,7 +136,7 @@ Verify headlessly. Run only what covers the change:
 
 ### Remote workspace
 - **Routing**: `workspaceInvoke` in `src/lib/tauri.ts` sends workspace commands through `remote_call`; local-only wrappers reject with `remote_unsupported`
-- **Blocked remotely**: permanent delete/empty Trash, storage, Notion, MCP, import/export/reveal, updates, sharing config
+- **Not routed**: storage, Notion/MCP settings, import/export/reveal, opening attachments, app updates; permanent delete and empty Trash are refused by the host
 - **Config files**: host `sharing.json` + `remote-identity/`; client `remote.json`; app config directory, private permissions on macOS/Linux
 - **Conflicts**: tree mutations are serialized on the host; document bodies use the mtime fast path plus a body digest, and same-document writes share a backend lock. Not real-time co-editing.
 
@@ -173,10 +157,10 @@ lib.rs → workspace/docs/assets.rs
 ```
 
 **Example flow** (save document):
-`DocEditor` → `onUpdate` → `save-scheduler` (debounce 600ms) → `tauri.saveDoc()` → `commands::save_doc()` → `docs::save_doc()` (atomic write) → disk
+`DocEditor` → `onUpdate` → `save-scheduler` (debounce 600ms) → `tauri.saveDoc()` → `lib.rs` → `docs::save_doc()` (atomic write) → disk
 
 **Example flow** (create folder):
-`Sidebar` → `workspace.createFolder()` → `tauri.createFolder()` → `commands::create_folder()` → `workspace::create_folder()` (read → modify → atomic write workspace.json) → return updated workspace → store.apply()
+`Sidebar` → `workspace.createFolder()` → `tauri.createFolder()` → `workspace::create_folder()` (read → modify → atomic write workspace.json) → return updated workspace → store.apply()
 
 ## Data Format
 
@@ -205,61 +189,28 @@ lib.rs → workspace/docs/assets.rs
 ## Dependencies
 
 **Runtime**: None (standalone .app)
-**Build**: Node 18+, pnpm, Rust 1.70+, Xcode CLI (macOS)
+**Build**: Node 20+, pnpm, Rust 1.88+, Xcode CLI (macOS). See `docs/development.md`.
 **Key libs**: zustand, @tiptap/react, lucide-react (frontend) | tokio, serde, tauri (backend)
 
-## Debug
+## Packaging & Updates
 
-**Frontend**: DevTools in `pnpm app:dev` (only when the user asks for GUI debugging)
-**Backend**: `eprintln!("[DEBUG] {:?}", var);` or `dbg!(var);`
-**IPC**: Log in `tauri.ts` wrapper
-**Tests**: see [Verification & Testing](#verification--testing)
+**Packaging**: `pnpm app:build` (macOS) / `pnpm app:build:win` produce a debug
+bundle in `release/`; `pnpm app:release` builds the release artifacts. Details:
+`docs/development.md`. Never run from `src-tauri/target/`.
 
-**Packaging**: only the debug build is shipped, and it always lands in `release/`:
-`Novion-debug.app` on macOS (`pnpm app:build`), `Novion-debug-setup.exe` on Windows
-(`pnpm app:build:win` — NSIS, per-user). Both scripts end in `scripts/collect-app.mjs`, which
-copies the bundle out of `src-tauri/target/debug/bundle/` and replaces the previous copy. No
-cross-compile: each platform builds its own artifact. Never open the app from
-`src-tauri/target/` directly.
+**Updates**: `update_check` reads `latest.json` from the release CDN (no API
+quota) and only falls back to the GitHub REST API when a release has no
+manifest. `update_download` verifies size + SHA-256; `update_install` swaps the
+bundle through a detached helper and writes `update-pending.json`, which
+`update_startup_report` reads on the next launch. Version comparison is semver
+with a downgrade guard; only a manual check passes `deep`.
 
-**Updates**: `update_check` first reads the `latest.json` release asset
-(`releases/latest/download/latest.json`, written by `scripts/make-latest-json.mjs` in the
-release job) — served by the release CDN, so it costs **no** GitHub API quota. Only when a
-release has no manifest does it fall back to `api.github.com/repos/ilemon18/novion/releases/latest`
-(60 req/h/IP unauthenticated). No release yet ⇒ `hasRelease: false`, so the header button stays
-hidden. Assets are `novion-macos-X.Y.Z.dmg` / `novion-win-X.Y.Z.exe`; `latest.json` also carries
-size + SHA-256, which `update_download` verifies before the bundle can be installed. The
-repository must be public — an unauthenticated request cannot read a private repo's releases.
-`latest.json` is never committed: it describes one specific build.
-
-**Version comparison** is `compare_versions` / `is_newer` in `update.rs` (semver precedence:
-numbers compare as numbers, a release beats its prerelease, `+build` is ignored). Two guards keep
-it from ever going backwards: GitHub's `latest` pointer follows *publishing* order, so a hotfix
-released for an old line makes `latest.json` point at a lower version — a **manual** check
-(`update_check(deep)`) then also reads `releases?per_page=30` and takes the highest published
-stable version, while the startup check stays quota-free; and `update_install` refuses a bundle
-whose version is older than the running build (`update_downgrade`).
-
-**Installing an update** (`update_install`) never guesses. It writes `update-pending.json` (the
-version it asked for) and starts a detached helper — `/bin/sh` on macOS, PowerShell on Windows —
-which waits for this process to exit, verifies the unpacked bundle's version, swaps it in, and
-reopens the app, including reopening the *old* build when any step fails. `update_startup_report` reads that marker on the next launch, so an
-installer that ran and changed nothing says so instead of looking like nothing happened.
-macOS installs into the running bundle when its folder is writable, otherwise into `/Applications`
-then `~/Applications` — an app opened from the downloaded dmg (a read-only volume, or a Gatekeeper
-`AppTranslocation` path) updates itself instead of falling back to "show in Finder"; the stale copy
-moves to the Trash. Windows runs the NSIS installer through a generated `.bat` (`/S /D=<dir>`, last
-and unquoted), waits for it, and only then relaunches. A build under `src-tauri/target/` is never
-replaced by a release bundle. The UI has exactly these states and one button each:
-`检查更新 → 下载更新 → 42% → 重启更新 → 正在安装…`, plus `重试` on failure.
-
-## Performance Notes
-
-- Vite code-splitting: TipTap (~143KB gz) loads only when opening first doc
-- Virtual scrolling: Sidebar activates at 200+ nodes
-- Lazy loading: Documents load on-demand, not at app start
-- Zero I/O input: Typing doesn't touch filesystem until debounce fires
+**Automatic updates are opt-in** (Settings → About, default off,
+`useUi.autoUpdate` / `novion:auto-update`). When enabled, a launch checks and
+downloads a newer bundle, then stops at "restart to update" — install/restart is
+always an explicit click. `is_debug_build` makes dev builds skip all launch-time
+update work; the About page still offers the manual flow.
 
 ---
 
-**Last updated**: 2026-11-30
+**Last updated**: 2026-12-15

@@ -477,7 +477,11 @@ fn block_md(node: &Value, indent: usize, prefix: &str) -> Option<String> {
         // a live include, and the importer turns `[[title]]` back into a link.
         "docEmbed" => {
             let title = attr_str(node, "title").trim();
-            let name = if title.is_empty() { "Embedded note" } else { title };
+            let name = if title.is_empty() {
+                "Embedded note"
+            } else {
+                title
+            };
             Some(format!("[[{}]]", name.replace('|', "\\|")))
         }
         "table" => {
@@ -2417,5 +2421,4 @@ mod tests {
         });
         assert_eq!(to_markdown(&content, ""), "[[项目计划]]\n");
     }
-
 }

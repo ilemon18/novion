@@ -179,7 +179,10 @@ pub(crate) async fn purge(paths: &Paths, doc_id: &str) {
 }
 
 #[tauri::command]
-pub async fn list_comments<R: Runtime>(app: AppHandle<R>, doc_id: String) -> AppResult<CommentFile> {
+pub async fn list_comments<R: Runtime>(
+    app: AppHandle<R>,
+    doc_id: String,
+) -> AppResult<CommentFile> {
     let paths = Paths::new(workspace_root(&app)?);
     load_at(&paths, &doc_id).await
 }
@@ -226,10 +229,9 @@ mod tests {
     use super::*;
 
     fn temp_paths() -> Paths {
-        Paths::new(std::env::temp_dir().join(format!(
-            "novion-comments-test-{}",
-            crate::paths::short_id()
-        )))
+        Paths::new(
+            std::env::temp_dir().join(format!("novion-comments-test-{}", crate::paths::short_id())),
+        )
     }
 
     #[tokio::test]

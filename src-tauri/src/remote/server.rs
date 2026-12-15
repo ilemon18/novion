@@ -303,9 +303,9 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
         "restore_workspace" => {
             value!(crate::workspace::restore_workspace(app.clone(), arg(args, "workspace")?).await?)
         }
-        "list_comments" => value!(
-            crate::comments::list_comments(app.clone(), arg(args, "docId")?).await?
-        ),
+        "list_comments" => {
+            value!(crate::comments::list_comments(app.clone(), arg(args, "docId")?).await?)
+        }
         "add_comment" => value!(
             crate::comments::add_comment(
                 app.clone(),
@@ -327,12 +327,8 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
             .await?
         ),
         "delete_comment" => value!(
-            crate::comments::delete_comment(
-                app.clone(),
-                arg(args, "docId")?,
-                arg(args, "id")?,
-            )
-            .await?
+            crate::comments::delete_comment(app.clone(), arg(args, "docId")?, arg(args, "id")?,)
+                .await?
         ),
         "read_doc" => value!(crate::docs::read_doc(app.clone(), arg(args, "id")?).await?),
         "restore_doc_backup" => {

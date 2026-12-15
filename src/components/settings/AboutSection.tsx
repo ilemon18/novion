@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { api, errorMessage } from "@/lib/tauri";
 import { useUpdate } from "@/store/update";
 import { useUi } from "@/store/ui";
@@ -23,6 +24,9 @@ export function AboutSection() {
   // The bundle version comes from the tag that built it (see
   // scripts/set-version.mjs), so this doubles as a "which build is this" check.
   const [version, setVersion] = useState<string | null>(null);
+
+  const autoUpdate = useUi((s) => s.autoUpdate);
+  const setAutoUpdate = useUi((s) => s.setAutoUpdate);
 
   const status = useUpdate((s) => s.status);
   const info = useUpdate((s) => s.info);
@@ -86,7 +90,29 @@ export function AboutSection() {
         </div>
       ) : null}
 
-      <div className="mt-5 flex items-center gap-2">
+      {/* Opt-in background updates: check + download happen automatically,
+          but the restart below stays the user's explicit click. */}
+      <div className="mt-5 w-full max-w-[320px] rounded-lg border border-border px-3 py-2.5 text-left">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-[12.5px] font-medium leading-tight">
+              {t("Automatic updates")}
+            </div>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+              {t(
+                "Check for and download new versions in the background. Restarting stays your choice.",
+              )}
+            </p>
+          </div>
+          <Switch
+            checked={autoUpdate}
+            onChange={setAutoUpdate}
+            label={t("Automatic updates")}
+          />
+        </div>
+      </div>
+
+      <div className="mt-3 flex items-center gap-2">
         <Button
           size="sm"
           variant={status === "ready" ? "default" : "outline"}

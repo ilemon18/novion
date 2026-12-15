@@ -66,6 +66,7 @@ const LOCALE_KEY = "novion:locale";
 const LEGACY_PALETTE_KEY = "novion:palette";
 const LEGACY_PALETTE_VERSION_KEY = "novion:palette-version";
 const FEATURES_KEY = "novion:features";
+const AUTO_UPDATE_KEY = "novion:auto-update";
 const WIDTH_KEY = "novion:sidebar-width";
 const SIDEBAR_OPEN_KEY = "novion:sidebar-open";
 const SETTINGS_SECTION_KEY = "novion:settings-section";
@@ -109,6 +110,15 @@ function readLocale(): Locale {
 function readDocFont(): DocFontId {
   const v = localStorage.getItem(DOC_FONT_KEY);
   return DOC_FONT_IDS.includes(v as DocFontId) ? (v as DocFontId) : "system";
+}
+
+/**
+ * Background update checks are opt-in (same default as flash): a profile with
+ * no key gets `false`, and only an explicit "1" turns them on. Settings → About
+ * keeps the manual check available either way.
+ */
+function readAutoUpdate(): boolean {
+  return localStorage.getItem(AUTO_UPDATE_KEY) === "1";
 }
 
 /**
@@ -241,6 +251,8 @@ export interface UiState {
   theme: ThemeMode;
   /** UI language; English unless the user picked something else */
   locale: Locale;
+  /** check and download new versions in the background at launch; install stays manual */
+  autoUpdate: boolean;
   /** optional features the user can switch off (see `FeatureFlags`) */
   features: FeatureFlags;
   /** bumps on every feature toggle, so the editor can remount with new options */
@@ -278,6 +290,7 @@ export interface UiState {
   notice: Notice | null;
   setTheme: (t: ThemeMode) => void;
   setLocale: (locale: Locale) => void;
+  setAutoUpdate: (enabled: boolean) => void;
   setFeature: <K extends keyof FeatureFlags>(key: K, value: FeatureFlags[K]) => void;
   setFontSize: (px: number) => void;
   setDocFont: (font: DocFontId) => void;
@@ -308,6 +321,7 @@ export interface UiState {
 export const useUi = create<UiState>((set, get) => ({
   theme: readTheme(),
   locale: readLocale(),
+  autoUpdate: readAutoUpdate(),
   features: readFeatures(),
   featuresRev: 0,
   fontSize: readFontSize(),
@@ -337,6 +351,11 @@ export const useUi = create<UiState>((set, get) => ({
     localStorage.setItem(LOCALE_KEY, locale);
     applyLocale(locale);
     set({ locale });
+  },
+
+  setAutoUpdate: (autoUpdate) => {
+    localStorage.setItem(AUTO_UPDATE_KEY, autoUpdate ? "1" : "0");
+    set({ autoUpdate });
   },
 
   setFeature: (key, value) => {

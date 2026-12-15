@@ -240,6 +240,13 @@ export const MESSAGES: Record<string, MessageRow> = {
 
   // ---------------------------------------------------------------- updates
   "Update": ["更新", "更新", "更新", "Actualizar"],
+  "Automatic updates": ["自动更新", "自動更新", "自動アップデート", "Actualizaciones automáticas"],
+  "Check for and download new versions in the background. Restarting stays your choice.": [
+    "在后台检查并下载新版本，是否重启仍由你决定。",
+    "在背景檢查並下載新版本，是否重新啟動仍由你決定。",
+    "バックグラウンドで新しいバージョンを確認・ダウンロードします。再起動は任意です。",
+    "Busca y descarga nuevas versiones en segundo plano. Reiniciar sigue siendo tu decisión.",
+  ],
   "Retry": ["重试", "重試", "再試行", "Reintentar"],
   "Checking…": ["检查中…", "檢查中…", "確認中…", "Comprobando…"],
   "Restart to update": ["重启更新", "重新啟動更新", "再起動して更新", "Reiniciar para actualizar"],

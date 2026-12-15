@@ -7,10 +7,13 @@ import { t } from "@/i18n";
 /**
  * In-app update state (GitHub Releases).
  *
- * One check runs at every launch — cheap, silent, and the only way the button
- * can appear without the user hunting for it. Downloading is opt-in: the button
- * in the document header (and the one in Settings → About) is the only trigger,
- * and both drive this single state machine, so they can never disagree.
+ * Background checks are opt-in (Settings → About → "Automatic updates", off by
+ * default): when enabled, a launch performs one silent check and downloads a
+ * newer bundle, then stops at "restart to update". Installing is never
+ * automatic — the button in the document header (and the one in Settings →
+ * About) is the only trigger, and both drive this single state machine, so they
+ * can never disagree. With the switch off, Settings → About keeps the manual
+ * check available and the app makes no update request at launch.
  *
  * Every status maps to exactly one button label:
  *
@@ -35,6 +38,8 @@ interface UpdateStore {
   status: UpdateStatus;
   /** true when the current "checking" was started by the user, not by startup */
   manual: boolean;
+  /** null until the build-mode probe answers; true skips all automatic update work */
+  debugBuild: boolean | null;
   info: UpdateInfo | null;
   /** 0–100 while downloading; stays at 100 once the file is complete */
   percent: number;
@@ -50,6 +55,7 @@ interface UpdateStore {
 let progressSubscription: (() => void) | null = null;
 let started = false;
 let installTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSettingsUnsubscribe: (() => void) | null = null;
 
 async function watchProgress() {
   if (progressSubscription) return;
@@ -71,6 +77,7 @@ function clearInstallTimer() {
 export const useUpdate = create<UpdateStore>((set, get) => ({
   status: "idle",
   manual: false,
+  debugBuild: null,
   info: null,
   percent: 0,
   error: null,
@@ -78,6 +85,8 @@ export const useUpdate = create<UpdateStore>((set, get) => ({
 
   check: async (manual = false) => {
     const state = get();
+    // debug builds keep Settings → About as the only update entry
+    if (!manual && state.debugBuild === true) return;
     if (
       state.status === "checking" ||
       state.status === "downloading" ||
@@ -233,17 +242,54 @@ async function reportStartup(): Promise<UpdateReport | null> {
 }
 
 /**
- * Starts the launch-time work: report the previous install, then check. Called
- * once from the app shell; safe against the double-mount of React's dev
- * StrictMode and against HMR reloads.
+ * The automatic path behind Settings → About → "Automatic updates": check, then
+ * download when a newer bundle exists. It stops at `ready` on purpose — the
+ * install/restart click remains the user's explicit consent.
+ */
+async function runAutomaticUpdate() {
+  if (!useUi.getState().autoUpdate) return;
+  await useUpdate.getState().check(false);
+  const state = useUpdate.getState();
+  // the switch may have been turned off while the check was in flight
+  if (useUi.getState().autoUpdate && state.status === "available") {
+    await useUpdate.getState().download();
+  }
+}
+
+/**
+ * Starts the launch-time work: report the previous install, then — only when
+ * the user enabled automatic updates — check and download. Called once from the
+ * app shell; safe against the double-mount of React's dev StrictMode and
+ * against HMR reloads.
  */
 export function startUpdateWatcher() {
   if (started) return;
   started = true;
-  void reportStartup().then((report) => {
+  void (async () => {
+    let debugBuild = false;
+    try {
+      debugBuild = await api.isDebugBuild();
+    } catch {
+      // a failed probe must not disable updates in a packaged release build
+    }
+    useUpdate.setState({ debugBuild });
+
+    // Turning the switch on is an explicit request: run the automatic flow
+    // right away instead of asking the user to relaunch.
+    autoSettingsUnsubscribe?.();
+    autoSettingsUnsubscribe = useUi.subscribe((state, previous) => {
+      if (debugBuild || !state.autoUpdate || state.autoUpdate === previous.autoUpdate) return;
+      void runAutomaticUpdate();
+    });
+
+    // Debug builds keep Settings → About as the only update entry: no launch
+    // request and no install report. Manual checks still work.
+    if (debugBuild) return;
+
+    const report = await reportStartup();
     // a report that says the install failed is the most important thing on
     // screen: a silent check would replace it with "发现新版本" and bury it
     if (report && !report.ok) return;
-    void useUpdate.getState().check(false);
-  });
+    if (useUi.getState().autoUpdate) await runAutomaticUpdate();
+  })();
 }

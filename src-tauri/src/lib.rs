@@ -132,6 +132,7 @@ pub fn run() {
             update::update_download,
             update::update_install,
             update::update_startup_report,
+            update::is_debug_build,
         ]);
 
     // The native macOS menu owns Cmd+W: File > Close Tab emits an event that

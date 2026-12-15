@@ -227,7 +227,9 @@ fn convert_node(node: &Value, depth: usize) -> Vec<BlockNode> {
                 .and_then(Value::as_str)
                 .filter(|value| !value.trim().is_empty())
                 .unwrap_or("Embedded note");
-            vec![BlockNode::leaf(placeholder(&format!("Embedded note: {title}")))]
+            vec![BlockNode::leaf(placeholder(&format!(
+                "Embedded note: {title}"
+            )))]
         }
 
         // a list item outside a list (defensive): keep its text

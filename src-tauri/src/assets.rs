@@ -710,5 +710,4 @@ mod tests {
         assert_eq!(unused[0].rel, "assets/orphan.png");
         let _ = tokio::fs::remove_dir_all(&paths.root).await;
     }
-
 }
