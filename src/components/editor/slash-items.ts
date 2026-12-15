@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   AtSign,
   Bookmark as BookmarkIcon,
+  Files,
   CheckSquare,
   ChevronRight,
   Code2,
@@ -26,6 +27,9 @@ import {
   Type,
 } from "lucide-react";
 import { t } from "@/i18n";
+import { useUi } from "@/store/ui";
+import { useWorkspace } from "@/store/workspace";
+import { docEmbedAttrs } from "./extensions/doc-embed";
 import { pickAttachment, pickImage } from "./image-insert";
 
 export interface SlashItem {
@@ -207,6 +211,27 @@ export const SLASH_ITEMS: SlashItem[] = [
     run: ({ editor, range }) => {
       // leaving the `[[` typed in place lets the suggestion popup take over
       chain(editor, range).insertContent("[[").run();
+    },
+  },
+  {
+    id: "embed",
+    title: "Embed note",
+    description: "Show another note's content inline",
+    keywords: ["embed", "include", "subpage", "transclude", "嵌入", "子页面", "包含"],
+    icon: Files,
+    run: ({ editor, range }) => {
+      chain(editor, range).run();
+      useUi.getState().requestDocPick((id) => {
+        const node = useWorkspace.getState().nodes[id];
+        editor
+          .chain()
+          .focus()
+          .insertContent({
+            type: "docEmbed",
+            attrs: docEmbedAttrs(id, node?.name ?? ""),
+          })
+          .run();
+      });
     },
   },
   {

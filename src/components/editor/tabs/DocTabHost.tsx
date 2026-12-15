@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/EmptyState";
 import { useTabs } from "@/store/tabs";
+import { useUi } from "@/store/ui";
 import { useWorkspace } from "@/store/workspace";
 import { cn } from "@/lib/utils";
 import DocView from "@/components/editor/DocView";
@@ -25,6 +26,7 @@ export default function DocTabHost({
   const nodes = useWorkspace((s) => s.nodes);
   const createDoc = useWorkspace((s) => s.createDoc);
   const ids = useTabs((s) => s.ids);
+  const focusMode = useUi((s) => s.focusMode);
 
   // Load the list for the current workspace, dropping ids that no longer name
   // a document before the first paint. The store itself never imports
@@ -82,7 +84,7 @@ export default function DocTabHost({
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      {visibleIds.length > 0 && <TabBar ids={visibleIds} activeId={docId} />}
+      {visibleIds.length > 0 && !focusMode && <TabBar ids={visibleIds} activeId={docId} />}
       <div className="relative min-h-0 min-w-0 flex-1">
         {liveIds.map((id) => {
           const active = id === docId;

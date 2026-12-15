@@ -17,6 +17,8 @@ interface RemoteStore {
   scanning: boolean;
   busy: boolean;
   error: string | null;
+  /** wall-clock time of the last successful ping, shown by the badge */
+  lastSyncAt: number | null;
 
   load: () => Promise<void>;
   loadShare: () => Promise<void>;
@@ -55,6 +57,7 @@ export const useRemote = create<RemoteStore>((set, get) => ({
   scanning: false,
   busy: false,
   error: null,
+  lastSyncAt: null,
 
   load: async () => {
     try {
@@ -180,7 +183,11 @@ export const useRemote = create<RemoteStore>((set, get) => ({
     if (!wasConnected) return;
     try {
       const status = await api.remotePing();
-      set({ status, error: status.error ?? null });
+      set({
+        status,
+        error: status.error ?? null,
+        lastSyncAt: status.connected ? Date.now() : null,
+      });
       if (!status.connected) await adoptLocal();
     } catch (err) {
       set({ error: errorMessage(err) });

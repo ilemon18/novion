@@ -121,6 +121,41 @@ export interface AssetRef {
   abs: string;
 }
 
+/** One file under `assets/` that nothing references any more. */
+export interface UnusedAsset {
+  rel: string;
+  bytes: number;
+}
+
+export interface AssetCleanup {
+  count: number;
+  bytes: number;
+}
+
+export interface CommentAnchor {
+  /** top-level block index at the time the comment was written */
+  block: number;
+  /** short excerpt of the selected text */
+  quote: string;
+}
+
+export interface CommentItem {
+  id: string;
+  body: string;
+  author: string;
+  createdAt: number;
+  updatedAt: number;
+  resolved: boolean;
+  anchor?: CommentAnchor;
+}
+
+export interface CommentFile {
+  version: number;
+  rev: number;
+  updatedAt: number;
+  comments: CommentItem[];
+}
+
 export interface NotionState {
   connected: boolean;
   /** last 4 characters only */
@@ -447,6 +482,29 @@ export const api = {
   },
   deleteAsset: (rel: string) => workspaceInvoke<void>("delete_asset", { rel }),
   listDir: (rel: string) => workspaceInvoke<string[]>("list_dir", { rel }),
+  listComments: (docId: string) =>
+    workspaceInvoke<CommentFile>("list_comments", { docId }),
+  addComment: (
+    docId: string,
+    body: string,
+    author: string,
+    anchor: CommentAnchor | null,
+  ) => workspaceInvoke<CommentFile>("add_comment", { docId, body, author, anchor }),
+  updateComment: (
+    docId: string,
+    id: string,
+    patch: { body?: string; resolved?: boolean },
+  ) =>
+    workspaceInvoke<CommentFile>("update_comment", {
+      docId,
+      id,
+      body: patch.body ?? null,
+      resolved: patch.resolved ?? null,
+    }),
+  deleteComment: (docId: string, id: string) =>
+    workspaceInvoke<CommentFile>("delete_comment", { docId, id }),
+  listUnusedAssets: () => workspaceInvoke<UnusedAsset[]>("list_unused_assets"),
+  cleanUnusedAssets: () => workspaceInvoke<AssetCleanup>("clean_unused_assets"),
   /** Writes one document as md / html / json into ~/Downloads/Novion. */
   exportDoc: (id: string, format: ExportFormat) => {
     if (remoteSession) return Promise.reject(remoteUnsupported());
@@ -497,6 +555,8 @@ export const api = {
   getHistoryLimit: () => invoke<number>("get_history_limit"),
   setHistoryLimit: (limit: number) => invoke<number>("set_history_limit", { limit }),
   /** Automatic snapshots on save; turning it off keeps existing versions. */
+  getTrashRetention: () => invoke<number>("get_trash_retention"),
+  setTrashRetention: (days: number) => invoke<number>("set_trash_retention", { days }),
   getHistoryEnabled: () => invoke<boolean>("get_history_enabled"),
   setHistoryEnabled: (enabled: boolean) =>
     invoke<boolean>("set_history_enabled", { enabled }),

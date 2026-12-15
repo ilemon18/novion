@@ -261,6 +261,12 @@ export interface UiState {
   settingsSection: SettingsSection;
   /** ⌘⇧P action palette */
   commandOpen: boolean;
+  /** ⌘P title-only quick switcher */
+  quickOpen: boolean;
+  /** session-only: hide the shell chrome around the open document */
+  focusMode: boolean;
+  /** when set, the quick switcher acts as a "pick a note" dialog */
+  docPick: ((id: string) => void) | null;
   /** right-hand heading outline of the open document */
   outlineOpen: boolean;
   /** in-document find bar (⌘F) */
@@ -284,6 +290,11 @@ export interface UiState {
   setSettingsOpen: (open: boolean) => void;
   setSettingsSection: (section: SettingsSection) => void;
   setCommandOpen: (open: boolean) => void;
+  setQuickOpen: (open: boolean) => void;
+  setFocusMode: (open: boolean) => void;
+  toggleFocusMode: () => void;
+  requestDocPick: (onPick: (id: string) => void) => void;
+  cancelDocPick: () => void;
   setOutlineOpen: (open: boolean) => void;
   toggleOutline: () => void;
   setFindOpen: (open: boolean) => void;
@@ -308,6 +319,9 @@ export const useUi = create<UiState>((set, get) => ({
   settingsOpen: false,
   settingsSection: readSettingsSection(),
   commandOpen: false,
+  quickOpen: false,
+  focusMode: false,
+  docPick: null,
   outlineOpen: localStorage.getItem(OUTLINE_KEY) === "1",
   findOpen: false,
   findSeed: null,
@@ -381,6 +395,16 @@ export const useUi = create<UiState>((set, get) => ({
   },
 
   setCommandOpen: (commandOpen) => set({ commandOpen }),
+
+  setQuickOpen: (quickOpen) => set({ quickOpen }),
+
+  setFocusMode: (focusMode) => set({ focusMode }),
+
+  toggleFocusMode: () => set((state) => ({ focusMode: !state.focusMode })),
+
+  requestDocPick: (docPick) => set({ docPick }),
+
+  cancelDocPick: () => set({ docPick: null }),
 
   setOutlineOpen: (outlineOpen) => {
     localStorage.setItem(OUTLINE_KEY, outlineOpen ? "1" : "0");

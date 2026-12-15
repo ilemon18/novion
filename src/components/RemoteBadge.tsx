@@ -15,6 +15,7 @@ import { useT } from "@/i18n";
 export function RemoteBadge() {
   const t = useT();
   const status = useRemote((s) => s.status);
+  const lastSyncAt = useRemote((s) => s.lastSyncAt);
 
   if (!status?.connected) return null;
 
@@ -40,9 +41,24 @@ export function RemoteBadge() {
         </button>
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        {status.error
-          ? t("Remote connection needs attention")
-          : t("Connected to {name}", { name: status.hostName ?? "" })}
+        <div className="space-y-0.5">
+          <div>
+            {status.error
+              ? t("Remote connection needs attention")
+              : t("Connected to {name}", { name: status.hostName ?? "" })}
+          </div>
+          {!status.error && lastSyncAt && (
+            <div className="opacity-70">
+              {t("Last synced {time}", {
+                time: new Date(lastSyncAt).toLocaleTimeString(undefined, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                }),
+              })}
+            </div>
+          )}
+        </div>
       </TooltipContent>
     </Tooltip>
   );

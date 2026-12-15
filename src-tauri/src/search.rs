@@ -1,10 +1,12 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Runtime};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::atomic::read_json;
 use crate::error::AppResult;
@@ -55,6 +57,195 @@ struct TextCache {
 
 fn cache() -> &'static Mutex<TextCache> {
     TEXT_CACHE.get_or_init(|| Mutex::new(TextCache::default()))
+}
+
+// ------------------------------------------------------------ persistent index
+//
+// The in-memory cache above only lives as long as the process. A workspace
+// with thousands of notes therefore re-parsed every document on the first
+// search after every launch. The disk index keeps the extracted text next to
+// the app's config (not inside the workspace, so iCloud never has to merge it)
+// and is validated by (mtime, size) on each query — an external edit is picked
+// up exactly like before, it just does not cost a full rebuild.
+
+const INDEX_VERSION: u32 = 1;
+/// One pathological document must not push the index past a sensible size.
+const INDEX_DOC_CHARS: usize = 256 * 1024;
+const INDEX_FILE_LIMIT: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredEntry {
+    id: String,
+    mtime: u64,
+    len: u64,
+    text: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredIndex {
+    version: u32,
+    root: String,
+    entries: Vec<StoredEntry>,
+}
+
+#[derive(Clone)]
+struct MemEntry {
+    mtime: u64,
+    len: u64,
+    text: Arc<str>,
+    lower: Arc<str>,
+}
+
+struct DiskIndex {
+    root: String,
+    path: PathBuf,
+    entries: HashMap<String, MemEntry>,
+}
+
+static DISK_INDEX: OnceLock<Mutex<Option<DiskIndex>>> = OnceLock::new();
+
+fn disk_index() -> &'static Mutex<Option<DiskIndex>> {
+    DISK_INDEX.get_or_init(|| Mutex::new(None))
+}
+
+/// The file name is derived from the workspace root so switching between
+/// local and iCloud storage never reuses another workspace's text.
+fn index_file_name(root: &str) -> String {
+    let digest = Sha256::digest(root.as_bytes());
+    let hex: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+    format!("{hex}.json")
+}
+
+/// Parses an index file, rejecting a version bump or a different workspace.
+fn parse_index(bytes: &[u8], root: &str) -> Option<Vec<StoredEntry>> {
+    let file: StoredIndex = serde_json::from_slice(bytes).ok()?;
+    if file.version != INDEX_VERSION || file.root != root {
+        return None;
+    }
+    Some(file.entries)
+}
+
+fn index_path<R: Runtime>(app: &AppHandle<R>, root: &str) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("search").join(index_file_name(root)))
+}
+
+/// The current entries for this workspace, loading the disk file on the first
+/// call after launch. Clones are cheap: the text is shared through `Arc`.
+async fn ensure_loaded<R: Runtime>(
+    app: &AppHandle<R>,
+    paths: &Paths,
+) -> HashMap<String, MemEntry> {
+    let root = paths.root.to_string_lossy().to_string();
+    if let Ok(guard) = disk_index().lock() {
+        if let Some(existing) = guard.as_ref() {
+            if existing.root == root {
+                return existing.entries.clone();
+            }
+        }
+    }
+
+    let path = index_path(app, &root);
+    let stored = match &path {
+        Some(file) => tokio::fs::read(file)
+            .await
+            .ok()
+            .and_then(|bytes| parse_index(&bytes, &root))
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+
+    let mut entries = HashMap::with_capacity(stored.len());
+    for entry in stored {
+        let text = Arc::<str>::from(entry.text);
+        let lower = Arc::<str>::from(lower(&text));
+        entries.insert(
+            entry.id,
+            MemEntry {
+                mtime: entry.mtime,
+                len: entry.len,
+                text,
+                lower,
+            },
+        );
+    }
+
+    if let Ok(mut guard) = disk_index().lock() {
+        *guard = Some(DiskIndex {
+            root,
+            path: path.unwrap_or_default(),
+            entries: entries.clone(),
+        });
+    }
+    entries
+}
+
+/// Applies freshly extracted documents, drops deleted ones and rewrites the
+/// index in the background. Callers pass the ids still present in the tree, so
+/// a purge cannot leave stale text behind.
+fn apply_updates(
+    root: &str,
+    updates: Vec<(String, u64, u64, Arc<str>, Arc<str>)>,
+    live: &HashSet<String>,
+) {
+    let mut guard = match disk_index().lock() {
+        Ok(guard) => guard,
+        Err(_) => return,
+    };
+    let Some(index) = guard.as_mut() else {
+        return;
+    };
+    if index.root != root {
+        return;
+    }
+    for (id, mtime, len, text, lower) in updates {
+        index.entries.insert(
+            id,
+            MemEntry {
+                mtime,
+                len,
+                text,
+                lower,
+            },
+        );
+    }
+    index.entries.retain(|id, _| live.contains(id));
+
+    let path = index.path.clone();
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    let mut entries: Vec<StoredEntry> = index
+        .entries
+        .iter()
+        .map(|(id, entry)| StoredEntry {
+            id: id.clone(),
+            mtime: entry.mtime,
+            len: entry.len,
+            text: entry.text.to_string(),
+        })
+        .collect();
+    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    let stored = StoredIndex {
+        version: INDEX_VERSION,
+        root: root.to_string(),
+        entries,
+    };
+    drop(guard);
+
+    let Ok(bytes) = serde_json::to_vec(&stored) else {
+        return;
+    };
+    if bytes.len() > INDEX_FILE_LIMIT {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let _ = crate::atomic::write_atomic(&path, &bytes).await;
+    });
 }
 
 impl TextCache {
@@ -455,6 +646,13 @@ pub async fn search_docs<R: Runtime>(
     // (id, title, text, lowercased text, updatedAt)
     type BodyRow = (String, String, Arc<str>, Arc<str>, u64);
     let mut bodies: Vec<BodyRow> = Vec::with_capacity(docs.len());
+
+    // Seed from the persisted index; entries whose stamp still matches are
+    // handed out without touching the document file at all.
+    let root_key = paths.root.to_string_lossy().to_string();
+    let persisted = ensure_loaded(&app, &paths).await;
+    let live: HashSet<String> = docs.iter().map(|node| node.id.clone()).collect();
+    let mut updates: Vec<(String, u64, u64, Arc<str>, Arc<str>)> = Vec::new();
     for node in docs {
         let id = node.id.as_str().to_string();
         // folder filters are answered from the tree alone: no need to read the
@@ -478,10 +676,14 @@ pub async fn search_docs<R: Runtime>(
             .unwrap_or(node.updated_at);
         let len = meta.len();
 
-        let cached = match cache().lock() {
-            Ok(map) => map.get(&id, mtime, len),
-            Err(_) => None,
-        };
+        let cached = persisted
+            .get(&id)
+            .filter(|entry| entry.mtime == mtime && entry.len == len)
+            .map(|entry| (entry.text.clone(), entry.lower.clone()))
+            .or_else(|| match cache().lock() {
+                Ok(map) => map.get(&id, mtime, len),
+                Err(_) => None,
+            });
 
         let (text, text_lower) = match cached {
             Some(pair) => pair,
@@ -499,6 +701,12 @@ pub async fn search_docs<R: Runtime>(
                 if let Ok(mut map) = cache().lock() {
                     map.insert(id.clone(), mtime, len, text.clone(), text_lower.clone());
                 }
+                // cap one huge document instead of refusing to index it: the
+                // first `INDEX_DOC_CHARS` still answer normal searches
+                let stored_text = text.chars().take(INDEX_DOC_CHARS).collect::<String>();
+                let stored = Arc::<str>::from(stored_text);
+                let stored_lower = Arc::<str>::from(lower(&stored));
+                updates.push((id.clone(), mtime, len, stored, stored_lower));
                 (text, text_lower)
             }
         };
@@ -516,6 +724,11 @@ pub async fn search_docs<R: Runtime>(
         }
 
         bodies.push((id, node.name.clone(), text, text_lower, updated_at));
+    }
+
+    let stale = persisted.keys().any(|id| !live.contains(id));
+    if !updates.is_empty() || stale {
+        apply_updates(&root_key, updates, &live);
     }
 
     // nothing but filters (or nothing at all) -> recent documents
@@ -799,4 +1012,35 @@ mod tests {
         assert_eq!(char_window(text, 0, 99), (0, text.len()));
         assert_eq!(char_window(text, 1, 2), (1, 2));
     }
+    #[test]
+    fn index_file_names_are_derived_from_the_root() {
+        assert_eq!(index_file_name("/a/Novion"), index_file_name("/a/Novion"));
+        assert_ne!(index_file_name("/a/Novion"), index_file_name("/a/Other"));
+        assert!(index_file_name("/a/Novion").ends_with(".json"));
+    }
+
+    #[test]
+    fn a_persisted_index_is_rejected_for_another_root_or_version() {
+        let file = StoredIndex {
+            version: INDEX_VERSION,
+            root: "/a/Novion".to_string(),
+            entries: vec![StoredEntry {
+                id: "d_a".to_string(),
+                mtime: 1,
+                len: 2,
+                text: "hello".to_string(),
+            }],
+        };
+        let bytes = serde_json::to_vec(&file).unwrap();
+        let parsed = parse_index(&bytes, "/a/Novion").expect("same root parses");
+        assert_eq!(parsed.len(), 1);
+        assert!(parse_index(&bytes, "/a/Other").is_none());
+        assert!(parse_index(b"{not json", "/a/Novion").is_none());
+
+        let mut newer = file;
+        newer.version = INDEX_VERSION + 1;
+        let bytes = serde_json::to_vec(&newer).unwrap();
+        assert!(parse_index(&bytes, "/a/Novion").is_none());
+    }
+
 }

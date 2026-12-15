@@ -91,6 +91,22 @@ export const KEYBINDINGS: KeyBinding[] = [
     },
   },
   {
+    id: "quick.open",
+    shortcut: "⌘P",
+    key: "p",
+    run: () => {
+      const ui = useUi.getState();
+      ui.setQuickOpen(!ui.quickOpen);
+    },
+  },
+  {
+    id: "focus.toggle",
+    shortcut: "⌘⇧F",
+    key: "f",
+    shift: true,
+    run: () => useUi.getState().toggleFocusMode(),
+  },
+  {
     id: "command.open",
     shortcut: "⌘⇧P",
     key: "p",

@@ -229,6 +229,7 @@ fn is_mutating(name: &str) -> bool {
             | "search_docs"
             | "backlinks_doc"
             | "list_dir"
+            | "list_comments"
             | "list_doc_versions"
             | "read_doc_version"
     )
@@ -302,6 +303,37 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
         "restore_workspace" => {
             value!(crate::workspace::restore_workspace(app.clone(), arg(args, "workspace")?).await?)
         }
+        "list_comments" => value!(
+            crate::comments::list_comments(app.clone(), arg(args, "docId")?).await?
+        ),
+        "add_comment" => value!(
+            crate::comments::add_comment(
+                app.clone(),
+                arg(args, "docId")?,
+                arg(args, "body")?,
+                arg(args, "author")?,
+                arg(args, "anchor")?,
+            )
+            .await?
+        ),
+        "update_comment" => value!(
+            crate::comments::update_comment(
+                app.clone(),
+                arg(args, "docId")?,
+                arg(args, "id")?,
+                arg(args, "body")?,
+                arg(args, "resolved")?,
+            )
+            .await?
+        ),
+        "delete_comment" => value!(
+            crate::comments::delete_comment(
+                app.clone(),
+                arg(args, "docId")?,
+                arg(args, "id")?,
+            )
+            .await?
+        ),
         "read_doc" => value!(crate::docs::read_doc(app.clone(), arg(args, "id")?).await?),
         "restore_doc_backup" => {
             value!(crate::docs::restore_doc_backup(app.clone(), arg(args, "id")?).await?)

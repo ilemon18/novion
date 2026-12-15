@@ -753,6 +753,68 @@ pub async fn empty_trash<R: Runtime>(app: AppHandle<R>) -> AppResult<Workspace> 
     Ok(ws)
 }
 
+/// Trash entries whose retention window has passed.
+///
+/// Only nodes directly inside the trash are considered: a folder and
+/// everything below it are removed together, so an old child can never be
+/// counted (or deleted) a second time. `days == 0` means "never".
+pub fn expired_trash_roots(nodes: &[Node], now: u64, days: u32) -> Vec<String> {
+    if days == 0 {
+        return Vec::new();
+    }
+    let cutoff = now.saturating_sub(u64::from(days) * 86_400_000);
+    nodes
+        .iter()
+        .filter(|n| n.parent_id.as_deref() == Some(TRASH_ID))
+        .filter(|n| n.trashed_at.is_some_and(|t| t < cutoff))
+        .map(|n| n.id.clone())
+        .collect()
+}
+
+/// Deletes every trash entry older than `days` and returns how many roots were
+/// removed. Shared by startup, the six-hourly sweep and the settings action,
+/// so the three paths can never diverge.
+pub(crate) async fn purge_expired_trash_at(paths: &Paths, days: u32, now: u64) -> AppResult<usize> {
+    if days == 0 {
+        return Ok(0);
+    }
+    let _guard = write_guard(paths).await;
+    let mut ws = load(paths).await?;
+    let roots = expired_trash_roots(&ws.nodes, now, days);
+    if roots.is_empty() {
+        return Ok(0);
+    }
+
+    let mut doomed = Vec::new();
+    for id in &roots {
+        doomed.extend(subtree_ids(&ws.nodes, id));
+    }
+    let doc_files: Vec<String> = ws
+        .nodes
+        .iter()
+        .filter(|n| doomed.contains(&n.id) && n.kind == NodeKind::Doc)
+        .map(|n| n.id.clone())
+        .collect();
+    ws.nodes.retain(|n| !doomed.contains(&n.id));
+    ws.updated_at = now;
+    save(paths, &mut ws).await?;
+
+    let orphaned = purge_doc_files(paths, &doc_files).await;
+    crate::assets::retire_assets(paths, &orphaned).await;
+    Ok(roots.len())
+}
+
+/// Applies the saved retention right now (used by settings and diagnostics).
+#[tauri::command]
+pub async fn purge_expired_trash<R: Runtime>(app: AppHandle<R>) -> AppResult<usize> {
+    let days = crate::config::trash_retention(&app);
+    if days == 0 {
+        return Ok(0);
+    }
+    let paths = Paths::new(workspace_root(&app)?);
+    purge_expired_trash_at(&paths, days, now_ms()).await
+}
+
 /// Deletes the document files and returns the asset refs that no longer belong
 /// to any document (the caller removes the actual image files).
 async fn purge_doc_files(paths: &Paths, doc_ids: &[String]) -> Vec<String> {
@@ -769,6 +831,7 @@ async fn purge_doc_files(paths: &Paths, doc_ids: &[String]) -> Vec<String> {
             let _ = tokio::fs::remove_file(backup).await;
         }
         crate::history::purge(paths, doc_id).await;
+        crate::comments::purge(paths, doc_id).await;
     }
     candidates.sort();
     candidates.dedup();
@@ -1169,4 +1232,70 @@ mod tests {
         assert_eq!(ws.rev, 0);
         let _ = tokio::fs::remove_dir_all(&paths.root).await;
     }
+    const DAY: u64 = 86_400_000;
+
+    #[test]
+    fn expired_trash_roots_ignore_fresh_and_nested_entries() {
+        let now = 100 * DAY;
+        let mut ws = Workspace::default();
+        ws.nodes = vec![
+            node("d_old", NodeKind::Doc, Some(TRASH_ID), 0),
+            node("d_new", NodeKind::Doc, Some(TRASH_ID), 1),
+            node("d_edge", NodeKind::Doc, Some(TRASH_ID), 2),
+            node("d_child", NodeKind::Doc, Some("d_old"), 0),
+        ];
+        find_mut(&mut ws.nodes, "d_old").unwrap().trashed_at = Some(now - 31 * DAY);
+        find_mut(&mut ws.nodes, "d_new").unwrap().trashed_at = Some(now - 29 * DAY);
+        // exactly 30 days is "not yet": deletion starts only after the window
+        find_mut(&mut ws.nodes, "d_edge").unwrap().trashed_at = Some(now - 30 * DAY);
+        find_mut(&mut ws.nodes, "d_child").unwrap().trashed_at = Some(now - 31 * DAY);
+
+        assert_eq!(expired_trash_roots(&ws.nodes, now, 30), vec!["d_old"]);
+        assert!(expired_trash_roots(&ws.nodes, now, 0).is_empty());
+    }
+
+    #[tokio::test]
+    async fn purge_expired_trash_removes_only_old_entries() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+
+        let mut ws = Workspace::default();
+        ensure_builtin(&mut ws);
+        ws.nodes.push(node("d_live", NodeKind::Doc, None, 0));
+        ws.nodes.push(node("d_old", NodeKind::Doc, Some(TRASH_ID), 0));
+        ws.nodes.push(node("d_new", NodeKind::Doc, Some(TRASH_ID), 1));
+        let now = 100 * DAY;
+        find_mut(&mut ws.nodes, "d_old").unwrap().trashed_at = Some(now - 31 * DAY);
+        find_mut(&mut ws.nodes, "d_new").unwrap().trashed_at = Some(now - 1 * DAY);
+        save(&paths, &mut ws).await.unwrap();
+
+        for id in ["d_live", "d_old", "d_new"] {
+            let doc = crate::models::DocFile {
+                id: id.to_string(),
+                title: id.to_string(),
+                created_at: 1,
+                updated_at: 1,
+                schema_version: 1,
+                content: serde_json::json!({ "type": "doc", "content": [{ "type": "paragraph" }] }),
+            };
+            let file = paths.doc_file(id).unwrap();
+            tokio::fs::write(file, serde_json::to_vec(&doc).unwrap())
+                .await
+                .unwrap();
+        }
+
+        let removed = purge_expired_trash_at(&paths, 30, now).await.unwrap();
+        assert_eq!(removed, 1);
+
+        let after = load(&paths).await.unwrap();
+        assert!(find(&after.nodes, "d_old").is_none());
+        assert!(find(&after.nodes, "d_new").is_some());
+        assert!(find(&after.nodes, "d_live").is_some());
+        assert!(!paths.doc_file("d_old").unwrap().exists());
+        assert!(paths.doc_file("d_new").unwrap().exists());
+        assert_eq!(purge_expired_trash_at(&paths, 0, now).await.unwrap(), 0);
+
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
 }

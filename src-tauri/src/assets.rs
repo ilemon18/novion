@@ -1,4 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Runtime};
 
@@ -418,6 +419,81 @@ pub async fn list_dir<R: Runtime>(app: AppHandle<R>, rel: String) -> AppResult<V
     names.sort();
     Ok(names)
 }
+/// One file in `assets/` that no document, backup or history snapshot points
+/// at any more.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnusedAsset {
+    pub rel: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetCleanup {
+    pub count: usize,
+    pub bytes: u64,
+}
+
+/// Files under `assets/` with no reference left anywhere in the workspace.
+///
+/// The used set is built once for the whole scan (`refs_used_elsewhere` walks
+/// docs, their `.bak` copies and every history snapshot), so this stays linear
+/// in the number of files instead of re-reading documents per asset.
+pub async fn unused_assets_at(paths: &Paths) -> Vec<UnusedAsset> {
+    let used = refs_used_elsewhere(paths, "").await;
+    let mut out = Vec::new();
+    let Ok(mut dir) = tokio::fs::read_dir(paths.assets_dir()).await else {
+        return out;
+    };
+    while let Ok(Some(entry)) = dir.next_entry().await {
+        let Ok(kind) = entry.file_type().await else {
+            continue;
+        };
+        // `.trash` is a directory and is never a candidate; dotfiles are
+        // internal bookkeeping too.
+        if !kind.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let rel = format!("assets/{name}");
+        if used.contains(&rel) {
+            continue;
+        }
+        let bytes = entry.metadata().await.map(|m| m.len()).unwrap_or(0);
+        out.push(UnusedAsset { rel, bytes });
+    }
+    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    out
+}
+
+#[tauri::command]
+pub async fn list_unused_assets<R: Runtime>(app: AppHandle<R>) -> AppResult<Vec<UnusedAsset>> {
+    let paths = Paths::new(workspace_root(&app)?);
+    Ok(unused_assets_at(&paths).await)
+}
+
+/// Moves every unreferenced asset into `assets/.trash/`, which the startup
+/// sweeper empties after a week — a mistaken cleanup is still recoverable.
+#[tauri::command]
+pub async fn clean_unused_assets<R: Runtime>(app: AppHandle<R>) -> AppResult<AssetCleanup> {
+    let paths = Paths::new(workspace_root(&app)?);
+    let items = unused_assets_at(&paths).await;
+    if items.is_empty() {
+        return Ok(AssetCleanup { count: 0, bytes: 0 });
+    }
+    let refs: Vec<String> = items.iter().map(|item| item.rel.clone()).collect();
+    let bytes = items.iter().map(|item| item.bytes).sum();
+    retire_assets(&paths, &refs).await;
+    Ok(AssetCleanup {
+        count: items.len(),
+        bytes,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,4 +674,41 @@ mod tests {
         assert!(!old.exists());
         let _ = tokio::fs::remove_dir_all(&paths.root).await;
     }
+    #[tokio::test]
+    async fn unused_assets_ignore_documents_backups_and_history() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        for name in ["used.png", "bak.png", "history.png", "orphan.png"] {
+            tokio::fs::write(paths.assets_dir().join(name), b"png")
+                .await
+                .unwrap();
+        }
+        let doc = doc_with_image("assets/used.png");
+        tokio::fs::write(
+            paths.doc_file("d_test").unwrap(),
+            serde_json::to_vec(&doc).unwrap(),
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            paths.doc_backup_file("d_test").unwrap(),
+            serde_json::to_vec(&doc_with_image("assets/bak.png")).unwrap(),
+        )
+        .await
+        .unwrap();
+        let history_dir = paths.history_doc_dir("d_test").unwrap();
+        tokio::fs::create_dir_all(&history_dir).await.unwrap();
+        tokio::fs::write(
+            history_dir.join("1.json"),
+            serde_json::to_vec(&doc_with_image("assets/history.png")).unwrap(),
+        )
+        .await
+        .unwrap();
+
+        let unused = unused_assets_at(&paths).await;
+        assert_eq!(unused.len(), 1);
+        assert_eq!(unused[0].rel, "assets/orphan.png");
+        let _ = tokio::fs::remove_dir_all(&paths.root).await;
+    }
+
 }

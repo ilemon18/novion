@@ -1488,3 +1488,80 @@ body.is-resizing-image .tiptap {
     animation: none;
   }
 }
+
+/* a small table can opt out of the default full-width layout */
+.tiptap table.table-fit {
+  width: auto;
+}
+
+/* ---------- embedded note ---------- */
+.doc-embed {
+  margin: 0.7em 0;
+  border: 1px solid var(--color-border);
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--color-foreground) 2%, transparent);
+  overflow: hidden;
+}
+.doc-embed.is-selected {
+  border-color: color-mix(in srgb, var(--color-brand) 55%, transparent);
+}
+.doc-embed-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  font-size: 0.78rem;
+}
+.doc-embed-open {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-weight: 600;
+  color: var(--color-brand);
+}
+.doc-embed-open:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.doc-embed-badge {
+  flex-shrink: 0;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-muted-foreground);
+}
+.doc-embed-button {
+  flex-shrink: 0;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 0.35rem;
+  color: var(--color-muted-foreground);
+}
+.doc-embed-button:hover {
+  background: var(--color-accent);
+  color: var(--color-foreground);
+}
+.doc-embed-body {
+  max-height: 22rem;
+  overflow-y: auto;
+  padding: 0.55rem 0.85rem 0.7rem;
+  font-size: 0.94em;
+}
+.doc-embed-body > :first-child {
+  margin-top: 0;
+}
+.doc-embed-body > :last-child {
+  margin-bottom: 0;
+}
+.doc-embed-empty {
+  padding: 0.6rem 0;
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+.doc-embed-fallback {
+  color: var(--color-brand);
+}

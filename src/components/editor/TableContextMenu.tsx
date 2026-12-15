@@ -8,6 +8,7 @@ import {
   ArrowRightToLine,
   ArrowUpToLine,
   Eraser,
+  Maximize2,
   Trash2,
 } from "lucide-react";
 import { useT } from "@/i18n";
@@ -18,6 +19,7 @@ import {
   deleteEmptyRows,
   emptyBodyRows,
 } from "./table-commands";
+import { HIGHLIGHT_COLORS } from "./bubble/colors";
 
 interface MenuState {
   open: boolean;
@@ -82,6 +84,7 @@ export function TableContextMenu({ editor }: { editor: Editor }) {
   const canDeleteEmpty = inTable
     ? emptyBodyRows(selectedRect(state).table).length > 0
     : false;
+  const fitContent = inTable && !!editor.getAttributes("table").fitContent;
 
   return (
     <FloatMenu
@@ -129,6 +132,60 @@ export function TableContextMenu({ editor }: { editor: Editor }) {
         onSelect={() => run(() => editor.chain().focus().deleteColumn().run())}
       >
         {t("Delete column")}
+      </FloatMenuItem>
+      <FloatMenuSeparator />
+      <div className="px-2 pb-1 pt-1.5">
+        <div className="mb-1 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground/70">
+          {t("Cell background")}
+        </div>
+        <div className="flex items-center gap-1">
+          {HIGHLIGHT_COLORS.filter((color) => color.value).map((color) => (
+            <button
+              key={color.label}
+              type="button"
+              title={t(color.label)}
+              aria-label={t(color.label)}
+              onClick={() =>
+                run(() =>
+                  editor
+                    .chain()
+                    .focus()
+                    .setCellAttribute("backgroundColor", color.value)
+                    .run(),
+                )
+              }
+              className="size-5 rounded border border-black/10 transition-transform hover:scale-110"
+              style={{ backgroundColor: color.value ?? undefined }}
+            />
+          ))}
+          <button
+            type="button"
+            title={t("Clear")}
+            aria-label={t("Clear")}
+            onClick={() =>
+              run(() =>
+                editor.chain().focus().setCellAttribute("backgroundColor", null).run(),
+              )
+            }
+            className="flex size-5 items-center justify-center rounded border border-border text-muted-foreground hover:bg-accent"
+          >
+            <Eraser className="size-3" />
+          </button>
+        </div>
+      </div>
+      <FloatMenuItem
+        icon={Maximize2}
+        onSelect={() =>
+          run(() =>
+            editor
+              .chain()
+              .focus()
+              .updateAttributes("table", { fitContent: !fitContent })
+              .run(),
+          )
+        }
+      >
+        {fitContent ? t("Stretch table to full width") : t("Fit table to content")}
       </FloatMenuItem>
       <FloatMenuSeparator />
       <FloatMenuItem

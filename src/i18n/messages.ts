@@ -327,6 +327,7 @@ export const MESSAGES: Record<string, MessageRow> = {
   "Data location": ["数据位置", "資料位置", "データの場所", "Ubicación de los datos"],
   "On this computer": ["本机", "本機", "このコンピューター", "En este equipo"],
   "iCloud Drive": ["iCloud 云盘", "iCloud 雲碟", "iCloud Drive", "iCloud Drive"],
+  "Remote": ["远程", "遠端", "リモート", "Remoto"],
   "iCloud Drive was not found. Sign in to iCloud in System Settings and turn on iCloud Drive.": [
     "未检测到 iCloud 云盘，请在系统设置中登录 iCloud 并开启「iCloud 云盘」",
     "未偵測到 iCloud 雲碟，請在系統設定中登入 iCloud 並開啟「iCloud 雲碟」",
@@ -847,4 +848,84 @@ export const MESSAGES: Record<string, MessageRow> = {
     "ワークスペースファイルを読み込めません。変更を続ける前にバックアップから復元してください。",
     "No se puede leer el archivo del espacio de trabajo. Restáuralo desde la copia antes de seguir cambiando.",
   ],
+  // ------------------------------------------------------- focus / switcher
+  "Quick switcher": ["快速切换", "快速切換", "クイック切り替え", "Cambio rápido"],
+  "Jump to a note": ["跳转到笔记", "跳至筆記", "ノートへ移動", "Ir a una nota"],
+  "Focus mode": ["专注模式", "專注模式", "集中モード", "Modo concentración"],
+  "Exit focus mode": ["退出专注模式", "退出專注模式", "集中モードを終了", "Salir del modo concentración"],
+
+  // ------------------------------------------------ trash / asset cleanup
+  "Trash retention": ["回收站保留期", "回收站保留期", "ゴミ箱の保存期間", "Retención de la papelera"],
+  "Keep trash for": ["回收站保留", "回收站保留", "ゴミ箱の保存期間", "Conservar papelera"],
+  "Never": ["永不", "永不", "無期限", "Nunca"],
+  "Deleted permanently after this window. Attachments stay recoverable for another week.": [
+    "超过保留期的内容会被永久删除；附件还会额外保留一周，仍可恢复。",
+    "超過保留期的內容會被永久刪除；附件還會額外保留一週，仍可復原。",
+    "この期間を過ぎた内容は完全に削除されます。添付ファイルはさらに一週間は復元できます。",
+    "Lo que supere este plazo se elimina definitivamente. Los adjuntos siguen recuperables una semana más.",
+  ],
+  "Unused files": ["未使用的文件", "未使用的檔案", "未使用のファイル", "Archivos sin usar"],
+  "Clean up": ["清理", "清理", "整理", "Limpiar"],
+  "Everything in this workspace is in use.": [
+    "工作区中的文件都仍在使用。",
+    "工作區中的檔案都仍在使用。",
+    "このワークスペースのファイルはすべて使用中です。",
+    "Todos los archivos del espacio de trabajo están en uso.",
+  ],
+  "Move {count} unused files ({size}) to the trash? They stay recoverable for a week.": [
+    "将 {count} 个未使用的文件（{size}）移入回收站？一周内仍可恢复。",
+    "將 {count} 個未使用的檔案（{size}）移入垃圾桶？一週內仍可復原。",
+    "未使用のファイル {count} 件（{size}）をゴミ箱に移動しますか？一週間は復元できます。",
+    "¿Mover {count} archivos sin usar ({size}) a la papelera? Se pueden recuperar durante una semana.",
+  ],
+  "Removed {count} unused files ({size})": [
+    "已清理 {count} 个未使用的文件（{size}）",
+    "已清理 {count} 個未使用的檔案（{size}）",
+    "未使用のファイル {count} 件（{size}）を削除しました",
+    "Se eliminaron {count} archivos sin usar ({size})",
+  ],
+
+  "Hide the sidebar, tabs and header while writing": [
+    "写作时隐藏侧栏、标签页和顶栏", "寫作時隱藏側欄、標籤頁和頂欄",
+    "執筆中はサイドバー・タブ・ヘッダーを隠します",
+    "Oculta la barra lateral, las pestañas y la cabecera al escribir",
+  ],
+  "Jump to a note by title": [
+    "按标题跳转到笔记", "依標題跳至筆記", "タイトルでノートへ移動", "Ir a una nota por su título",
+  ],
+
+  "{count} days": ["{count} 天", "{count} 天", "{count} 日", "{count} días"],
+
+  "Cell background": ["单元格底色", "儲存格底色", "セルの背景色", "Fondo de celda"],
+  "Fit table to content": ["表格适应内容宽度", "表格適應內容寬度", "表を内容に合わせる", "Ajustar tabla al contenido"],
+  "Stretch table to full width": ["表格拉满整行", "表格拉滿整行", "表を全幅に広げる", "Tabla a todo el ancho"],
+
+  "Choose a note": ["选择笔记", "選擇筆記", "ノートを選択", "Elegir una nota"],
+  "Embed note": ["嵌入笔记", "嵌入筆記", "ノートを埋め込む", "Insertar nota"],
+  "Embedded note": ["嵌入的笔记", "嵌入的筆記", "埋め込みノート", "Nota insertada"],
+  "Note unavailable": ["笔记不可用", "筆記無法使用", "ノートを読み込めません", "Nota no disponible"],
+  "Refresh": ["刷新", "重新整理", "更新", "Actualizar"],
+  "Show another note's content inline": [
+    "在正文中显示另一篇笔记的内容", "在正文中顯示另一篇筆記的內容",
+    "他のノートの内容を本文に表示", "Muestra el contenido de otra nota en línea",
+  ],
+
+  "Comments": ["评论", "評論", "コメント", "Comentarios"],
+  "Write a comment": ["写评论…", "寫評論…", "コメントを書く…", "Escribe un comentario"],
+  "Send": ["发送", "傳送", "送信", "Enviar"],
+  "No comments yet": ["还没有评论", "還沒有評論", "コメントはまだありません", "Aún no hay comentarios"],
+  "Resolve": ["标记已解决", "標記已解決", "解決済みにする", "Resolver"],
+  "Reopen": ["重新打开", "重新開啟", "再開する", "Reabrir"],
+  "Synced to host": ["已同步到主机", "已同步到主機", "ホストと同期済み", "Sincronizado con el host"],
+  "This device": ["本机", "本機", "このデバイス", "Este dispositivo"],
+
+
+  "Scanning…": ["扫描中…", "掃描中…", "スキャン中…", "Escaneando…"],
+  "Files nothing references any more. Cleaning moves them to the trash.": [
+    "这些文件已不被任何笔记引用；清理会把它们移入回收站。",
+    "這些檔案已不被任何筆記引用；清理會將它們移入垃圾桶。",
+    "どのノートからも参照されていないファイルです。整理するとゴミ箱に移動します。",
+    "Ninguna nota hace referencia a estos archivos. Limpiar los mueve a la papelera.",
+  ],
+
 };

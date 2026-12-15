@@ -149,6 +149,17 @@ impl Paths {
         path.with_file_name(format!("{name}.corrupt-{}", now_ms()))
     }
 
+    /// `comments/<docId>.json` — comment threads live beside the documents,
+    /// never inside them, so a comment save cannot race the body autosave.
+    pub fn comments_dir(&self) -> PathBuf {
+        self.root.join("comments")
+    }
+
+    pub fn comment_file(&self, id: &str) -> AppResult<PathBuf> {
+        validate_id(id)?;
+        Ok(self.comments_dir().join(format!("{id}.json")))
+    }
+
     /// `history/<docId>/` — one rolling snapshot file per version.
     pub fn history_dir(&self) -> PathBuf {
         self.root.join("history")

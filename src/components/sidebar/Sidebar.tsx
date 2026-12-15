@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TreeList } from "./TreeList";
 import { BuiltinSections } from "./BuiltinSections";
-import { TruncatedLabel } from "./TruncatedLabel";
+import { StorageIndicator } from "./StorageIndicator";
 import { SidebarResizer, useSidebarWidth } from "./SidebarControls";
 import { useT } from "@/i18n";
 import { formatShortcut } from "@/lib/platform";
@@ -26,7 +26,6 @@ export function Sidebar() {
   const everythingOpen = useWorkspace((s) => allFoldersExpanded(s.nodes, s.expanded));
   const createDoc = useWorkspace((s) => s.createDoc);
   const createFolder = useWorkspace((s) => s.createFolder);
-  const rootPath = useWorkspace((s) => s.rootPath);
   const expandAll = useWorkspace((s) => s.expandAll);
   const collapseAll = useWorkspace((s) => s.collapseAll);
   const setSearchOpen = useUi((s) => s.setSearchOpen);
@@ -167,12 +166,7 @@ export function Sidebar() {
           </TooltipTrigger>
           <TooltipContent>{t("Settings")}</TooltipContent>
         </Tooltip>
-        <div className="min-w-0 flex-1 px-1 text-[11.5px] text-muted-foreground/70">
-          <TruncatedLabel
-            text={rootPath.replace(/^.*[\\/]Documents[\\/]/, "~/Documents/")}
-            side="top"
-          />
-        </div>
+        <StorageIndicator />
       </div>
 
       <SidebarResizer width={width} onPreview={preview} onCommit={commit} />

@@ -330,4 +330,12 @@ mod tests {
         assert!(cache.bytes <= MAX_CACHE_BYTES);
         assert!(cache.entries.len() < 16);
     }
+    #[test]
+    fn an_embedded_note_counts_as_a_backlink() {
+        let raw = r#"{"type":"doc","content":[{"type":"docEmbed","attrs":{"docId":"d_embed","href":"novion://doc/d_embed","title":"嵌入的笔记"}}]}"#;
+        let (targets, snippets) = scan_links(raw);
+        assert_eq!(targets, vec!["d_embed"]);
+        assert!(snippets.contains_key("d_embed"));
+    }
+
 }

@@ -1,5 +1,6 @@
 mod assets;
 mod atomic;
+mod comments;
 mod config;
 mod diagnostics;
 mod docs;
@@ -57,6 +58,11 @@ pub fn run() {
             workspace::set_pinned,
             workspace::move_node,
             workspace::restore_workspace,
+            workspace::purge_expired_trash,
+            comments::list_comments,
+            comments::add_comment,
+            comments::update_comment,
+            comments::delete_comment,
             docs::read_doc,
             docs::save_doc,
             docs::restore_doc_backup,
@@ -74,6 +80,8 @@ pub fn run() {
             assets::open_attachment,
             assets::delete_asset,
             assets::list_dir,
+            assets::list_unused_assets,
+            assets::clean_unused_assets,
             system::open_url,
             diagnostics::report_client_error,
             notion::notion_get_state,
@@ -97,6 +105,8 @@ pub fn run() {
             config::set_history_limit,
             config::get_history_enabled,
             config::set_history_enabled,
+            config::get_trash_retention,
+            config::set_trash_retention,
             mcp::mcp_get_status,
             mcp::mcp_set_port,
             mcp::mcp_set_require_token,
@@ -145,12 +155,37 @@ pub fn run() {
                 let _ = window.set_focus();
             }
             // Delayed-deletion assets are cheap to keep for a week but should
-            // not accumulate forever.
+            // not accumulate forever. The trash sweep reuses the same startup
+            // moment, then repeats every six hours so a long-running window
+            // still honours the retention the user picked.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Ok(root) = crate::paths::workspace_root(&handle) {
                     let paths = crate::paths::Paths::new(root);
                     crate::assets::purge_asset_trash(&paths, 7).await;
+                    let days = crate::config::trash_retention(&handle);
+                    let _ = crate::workspace::purge_expired_trash_at(
+                        &paths,
+                        days,
+                        crate::models::now_ms(),
+                    )
+                    .await;
+                }
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
+                    let days = crate::config::trash_retention(&handle);
+                    if days == 0 {
+                        continue;
+                    }
+                    if let Ok(root) = crate::paths::workspace_root(&handle) {
+                        let paths = crate::paths::Paths::new(root);
+                        let _ = crate::workspace::purge_expired_trash_at(
+                            &paths,
+                            days,
+                            crate::models::now_ms(),
+                        )
+                        .await;
+                    }
                 }
             });
             Ok(())

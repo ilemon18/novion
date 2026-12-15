@@ -473,6 +473,13 @@ fn block_md(node: &Value, indent: usize, prefix: &str) -> Option<String> {
                 Some(link)
             }
         }
+        // An embed flattens into a normal wiki link: Markdown has no notion of
+        // a live include, and the importer turns `[[title]]` back into a link.
+        "docEmbed" => {
+            let title = attr_str(node, "title").trim();
+            let name = if title.is_empty() { "Embedded note" } else { title };
+            Some(format!("[[{}]]", name.replace('|', "\\|")))
+        }
         "table" => {
             let rendered = table_md(kids, prefix);
             if rendered.trim().is_empty() {
@@ -2399,4 +2406,16 @@ mod tests {
         assert!(text.contains("[图片]"), "{text}");
         assert!(!text.contains('\n'), "{text}");
     }
+    #[test]
+    fn an_embedded_note_exports_as_a_wiki_link() {
+        let content = serde_json::json!({
+            "type": "doc",
+            "content": [{
+                "type": "docEmbed",
+                "attrs": { "docId": "d_x", "href": "novion://doc/d_x", "title": "项目计划" },
+            }],
+        });
+        assert_eq!(to_markdown(&content, ""), "[[项目计划]]\n");
+    }
+
 }

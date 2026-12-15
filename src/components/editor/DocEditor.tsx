@@ -5,10 +5,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import Link from "@tiptap/extension-link";
-import Table from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
-import TableHeader from "@tiptap/extension-table-header";
-import TableCell from "@tiptap/extension-table-cell";
 import Underline from "@tiptap/extension-underline";
 import Highlight from "@tiptap/extension-highlight";
 import TextStyle from "@tiptap/extension-text-style";
@@ -42,6 +39,8 @@ import { SlashMenu } from "./SlashMenu";
 import { EditorBubbleMenu } from "./EditorBubbleMenu";
 import { TableContextMenu } from "./TableContextMenu";
 import { TableInteractions } from "./extensions/table-interactions";
+import { ColoredTableCell, ColoredTableHeader, FitTable } from "./extensions/table-colors";
+import { DocEmbed } from "./extensions/doc-embed";
 
 interface Props {
   initialContent: unknown;
@@ -216,10 +215,10 @@ export function DocEditor({
           protocols: ["http", "https", "mailto"],
           HTMLAttributes: { rel: "noopener noreferrer nofollow" },
         }),
-        Table.configure({ resizable: true, HTMLAttributes: { class: "table-block" } }),
+        FitTable.configure({ resizable: true, HTMLAttributes: { class: "table-block" } }),
         TableRow,
-        TableHeader,
-        TableCell,
+        ColoredTableHeader,
+        ColoredTableCell,
         TableInteractions,
         CodeBlockView.configure({ HTMLAttributes: { spellcheck: "false" } }),
         Callout,
@@ -227,6 +226,7 @@ export function DocEditor({
         SlashCommand.configure({ hidden: hiddenSlashItems(features) }),
         DocLinkSuggestion,
         MentionSuggestion,
+        DocEmbed,
         Toc.configure({ live: features.outline }),
         Bookmark,
         InlineMath.configure({ render: features.richBlocks }),

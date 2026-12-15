@@ -5,6 +5,9 @@ import {
   ChevronRight,
   Link2,
   ListTree,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
   Pin,
   PinOff,
   RotateCcw,
@@ -12,9 +15,11 @@ import {
 import { api, errorCode, errorMessage, type Backlink } from "@/lib/tauri";
 import { saveQueue } from "@/lib/save-scheduler";
 import { clearActiveEditor, setActiveEditor } from "@/lib/editor-registry";
+import { emitDocSaved } from "./doc-events";
 import { decideExternalChange, sameBody } from "@/lib/external-change";
 import { ancestorFolders, isTrashed, useWorkspace } from "@/store/workspace";
 import { useRemote } from "@/store/remote";
+import { useComments } from "@/store/comments";
 import { useUi } from "@/store/ui";
 import { useT } from "@/i18n";
 import { RemoteBadge } from "@/components/RemoteBadge";
@@ -27,6 +32,7 @@ import { caretPointInRect } from "./doc-focus";
 import { DocActionButton } from "./DocAction";
 import { DocEditor, type OutlineItem } from "./DocEditor";
 import { DocMenu } from "./DocMenu";
+import { CommentsPanel } from "./CommentsPanel";
 import { DocOutline } from "./DocOutline";
 import { DocRecovery } from "./DocRecovery";
 import { DocTitle } from "./DocTitle";
@@ -100,6 +106,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const setSidebarOpen = useUi((s) => s.setSidebarOpen);
   const sharedMode = useRemote((s) => !!s.status?.connected || !!s.share?.running);
 
+
   /**
    * `loaded` is keyed by docId on purpose: the editor must only mount once the
    * payload belonging to *this* document has arrived. Mounting earlier makes
@@ -121,6 +128,53 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const [banner, setBanner] = useState<Banner>(null);
   const outlineOpen = useUi((s) => s.outlineOpen);
   const setOutlineOpen = useUi((s) => s.setOutlineOpen);
+  const focusMode = useUi((s) => s.focusMode);
+  const setFocusMode = useUi((s) => s.setFocusMode);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const comments = useComments((s) => s.items);
+  const loadComments = useComments((s) => s.load);
+  const unresolvedComments = comments.filter((comment) => !comment.resolved).length;
+  const remoteConnected = useRemote((s) => !!s.status?.connected);
+
+  // Load once per document so the header badge is right even when the panel
+  // has never been opened.
+  useEffect(() => {
+    // a warm background tab must not replace the active document's thread
+    if (!active) return;
+    void loadComments(docId);
+  }, [active, docId, loadComments]);
+
+  // A shared workspace can be edited from the other computer; while the panel
+  // is open, refresh quietly so new comments appear without a manual reload.
+  useEffect(() => {
+    if (!active || !commentsOpen || !remoteConnected) return;
+    const timer = window.setInterval(() => void loadComments(docId, true), 5000);
+    return () => window.clearInterval(timer);
+  }, [active, commentsOpen, remoteConnected, docId, loadComments]);
+
+  // Esc leaves focus mode, but only when it is not already closing a dialog,
+  // the find bar, a menu or a confirm prompt.
+  useEffect(() => {
+    if (!focusMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const ui = useUi.getState();
+      if (
+        ui.findOpen ||
+        ui.searchOpen ||
+        ui.commandOpen ||
+        ui.quickOpen ||
+        ui.settingsOpen ||
+        ui.confirm.open ||
+        ui.historyDocId
+      ) {
+        return;
+      }
+      ui.setFocusMode(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusMode]);
   const features = useUi((s) => s.features);
   const featuresRev = useUi((s) => s.featuresRev);
   const outlineVisible = features.outline && outlineOpen;
@@ -247,6 +301,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             len: saved.len,
             digest: saved.digest,
           };
+          emitDocSaved(docId);
           setBanner(null);
         } catch (err) {
           if (isDeleted(err)) {
@@ -543,6 +598,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         len: saved.len,
         digest: saved.digest,
       };
+      emitDocSaved(docId);
       notify(t("Overwrote the file on disk with the local version"), { tone: "success" });
     } catch (err) {
       if (isDeleted(err)) {
@@ -635,6 +691,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
           className={cn(
             "pointer-events-none absolute inset-x-0 top-0 z-30 flex h-[42px] min-w-0 items-center gap-3 bg-background px-5",
             active && findOpen && "pr-[340px]",
+            focusMode && "hidden",
           )}
         >
           <nav
@@ -686,13 +743,34 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             </div>
           )}
         </div>
+        {focusMode && (
+          <div className="absolute right-3 top-2 z-40" data-no-window-drag>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DocActionButton
+                  onClick={() => setFocusMode(false)}
+                  aria-label={t("Exit focus mode")}
+                  className="border border-border/70 bg-popover/90 shadow-sm backdrop-blur"
+                >
+                  <Minimize2 className="size-4.5" strokeWidth={1.7} />
+                </DocActionButton>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{t("Exit focus mode")} esc</TooltipContent>
+            </Tooltip>
+          </div>
+        )}
         <div
           ref={scrollRef}
           data-no-window-drag
           className="doc-scroll scroller scroll-pane flex-1"
         >
           <div className="min-h-full w-full" onMouseDown={focusFromBlank}>
-            <div className="mx-auto w-full max-w-[860px] px-8 pb-[18vh] pt-[42px]">
+            <div
+              className={cn(
+                "mx-auto w-full px-8 pb-[18vh]",
+                focusMode ? "max-w-[720px] pt-8" : "max-w-[860px] pt-[42px]",
+              )}
+            >
               {(trashed || completed) && (
                 <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-[12.5px] text-muted-foreground">
                   <span className="min-w-0 flex-1 leading-relaxed">
@@ -800,6 +878,51 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <DocActionButton
+                        onClick={() => setFocusMode(!focusMode)}
+                        active={focusMode}
+                        aria-label={focusMode ? t("Exit focus mode") : t("Focus mode")}
+                        aria-pressed={focusMode}
+                      >
+                        {focusMode ? (
+                          <Minimize2 className="size-4.5" strokeWidth={1.7} />
+                        ) : (
+                          <Maximize2 className="size-4.5" strokeWidth={1.7} />
+                        )}
+                      </DocActionButton>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">
+                      {focusMode
+                        ? t("Exit focus mode")
+                        : t("Focus mode")}
+                      {" "}
+                      {formatShortcut("⌘⇧F")}
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <DocActionButton
+                        onClick={() => {
+                          setCommentsOpen((open) => !open);
+                          if (!commentsOpen) setOutlineOpen(false);
+                        }}
+                        active={commentsOpen}
+                        aria-label={t("Comments")}
+                        aria-pressed={commentsOpen}
+                        className="relative"
+                      >
+                        <MessageSquare className="size-4.5" strokeWidth={1.7} />
+                        {unresolvedComments > 0 && (
+                          <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-brand px-0.5 text-[9px] font-semibold leading-none text-white">
+                            {unresolvedComments > 9 ? "9+" : unresolvedComments}
+                          </span>
+                        )}
+                      </DocActionButton>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">{t("Comments")}</TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <DocActionButton
                         onClick={() => setFindOpen(!findOpen)}
                         active={findOpen}
                         aria-label={t("Find in this document")}
@@ -814,7 +937,10 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <DocActionButton
-                          onClick={() => setOutlineOpen(!outlineOpen)}
+                          onClick={() => {
+                            setOutlineOpen(!outlineOpen);
+                            if (!outlineOpen) setCommentsOpen(false);
+                          }}
                           active={outlineOpen}
                           aria-label={outlineOpen ? t("Hide outline") : t("Show outline")}
                           aria-pressed={outlineOpen}
@@ -903,7 +1029,15 @@ export default function DocView({ docId, active = true }: { docId: string; activ
 
       </div>
 
-      {active && outlineVisible && (
+      {active && commentsOpen && !focusMode && (
+        <CommentsPanel
+          docId={docId}
+          editor={editor}
+          onClose={() => setCommentsOpen(false)}
+        />
+      )}
+
+      {active && outlineVisible && !focusMode && (
         <DocOutline
           items={outline}
           editor={editor}

@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RemoteBadge } from "@/components/RemoteBadge";
 import { StorageUnavailable } from "@/components/StorageUnavailable";
 import { SearchDialog } from "@/components/SearchDialog";
+import { QuickSwitcher } from "@/components/QuickSwitcher";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/primitives";
@@ -53,6 +54,7 @@ export default function App() {
   const notice = useUi((s) => s.notice);
   const dismissNotice = useUi((s) => s.dismissNotice);
   const commandOpen = useUi((s) => s.commandOpen);
+  const focusMode = useUi((s) => s.focusMode);
   const sidebarOpen = useUi((s) => s.sidebarOpen);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const rootPath = useWorkspace((s) => s.rootPath);
@@ -259,7 +261,7 @@ export default function App() {
   return (
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
       <div className="flex h-full w-full overflow-hidden bg-background">
-        {sidebarOpen && !fatal && <Sidebar />}
+        {sidebarOpen && !fatal && !focusMode && <Sidebar />}
         <main className="relative flex min-w-0 flex-1 flex-col">
           {remoteConnected && !selectedDocId && (
             <div className="absolute right-3 top-[7px] z-30" data-no-window-drag>
@@ -272,7 +274,7 @@ export default function App() {
               macOS traffic lights: the overlay title bar puts them at the very
               leading edge, where the button used to end up underneath the native
               close/zoom controls (invisible, and clicking it closed the window). */}
-          {!sidebarOpen && (
+          {!sidebarOpen && !focusMode && (
             <div
               className={cn("absolute top-[7px] z-40", isWindows ? "left-2" : "left-[84px]")}
               data-no-window-drag
@@ -335,6 +337,7 @@ export default function App() {
 
         <ConfirmDialog />
         <SearchDialog />
+        <QuickSwitcher />
         {commandOpen && (
           <Suspense fallback={null}>
             <CommandPalette />

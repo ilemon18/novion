@@ -43,6 +43,10 @@ pub struct Config {
     /// Authentication is opt-in and off by default.
     #[serde(default)]
     pub mcp_require_token: bool,
+    /// Days a trashed node is kept before the app deletes it for good.
+    /// `0` disables automatic deletion entirely.
+    #[serde(default = "default_trash_retention")]
+    pub trash_retention_days: u32,
 }
 
 fn default_true() -> bool {
@@ -75,6 +79,22 @@ pub fn clamp_history_limit(value: usize) -> usize {
     value.clamp(HISTORY_LIMIT_MIN, HISTORY_LIMIT_MAX)
 }
 
+/// Trash retention is offered as four discrete choices in settings, so a
+/// value from an edited config is rounded to the closest supported one.
+pub const TRASH_RETENTION_DEFAULT: u32 = 30;
+fn default_trash_retention() -> u32 {
+    TRASH_RETENTION_DEFAULT
+}
+
+pub fn clamp_trash_retention(value: u32) -> u32 {
+    match value {
+        0 => 0,
+        1..=7 => 7,
+        8..=14 => 14,
+        _ => 30,
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -85,6 +105,7 @@ impl Default for Config {
             mcp_port: MCP_PORT_DEFAULT,
             mcp_token: String::new(),
             mcp_require_token: false,
+            trash_retention_days: TRASH_RETENTION_DEFAULT,
         }
     }
 }
@@ -139,6 +160,16 @@ pub fn history_limit<R: Runtime>(app: &AppHandle<R>) -> usize {
         }
     }
     clamp_history_limit(load(app).history_limit)
+}
+
+/// How many days a trashed node survives before automatic deletion.
+pub fn trash_retention<R: Runtime>(app: &AppHandle<R>) -> u32 {
+    if let Some(state) = app.try_state::<ConfigState>() {
+        if let Ok(cfg) = state.0.lock() {
+            return clamp_trash_retention(cfg.trash_retention_days);
+        }
+    }
+    clamp_trash_retention(load(app).trash_retention_days)
 }
 
 /// Whether automatic version snapshots are written on save.
@@ -249,6 +280,27 @@ pub async fn set_history_limit<R: Runtime>(app: AppHandle<R>, limit: usize) -> A
         crate::history::trim_all(&crate::paths::Paths::new(root), limit).await;
     }
     Ok(limit)
+}
+
+/// Current trash retention in days (`0` = never auto-delete).
+#[tauri::command]
+pub fn get_trash_retention<R: Runtime>(app: AppHandle<R>) -> u32 {
+    trash_retention(&app)
+}
+
+/// Stores the new retention and immediately applies it, so picking a shorter
+/// window cleans up on the spot instead of waiting for the next launch.
+#[tauri::command]
+pub async fn set_trash_retention<R: Runtime>(app: AppHandle<R>, days: u32) -> AppResult<u32> {
+    let days = clamp_trash_retention(days);
+    update(&app, |cfg| cfg.trash_retention_days = days)?;
+    if days > 0 {
+        if let Ok(root) = crate::paths::workspace_root(&app) {
+            let paths = crate::paths::Paths::new(root);
+            crate::workspace::purge_expired_trash_at(&paths, days, crate::models::now_ms()).await?;
+        }
+    }
+    Ok(days)
 }
 
 #[cfg(test)]

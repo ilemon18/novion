@@ -219,6 +219,17 @@ fn convert_node(node: &Value, depth: usize) -> Vec<BlockNode> {
             vec![BlockNode::leaf(placeholder(&format!("Attachment: {name}")))]
         }
 
+        // Notion cannot mirror a live include; a labelled paragraph keeps the
+        // reference readable instead of producing an empty block.
+        "docEmbed" => {
+            let title = node
+                .pointer("/attrs/title")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or("Embedded note");
+            vec![BlockNode::leaf(placeholder(&format!("Embedded note: {title}")))]
+        }
+
         // a list item outside a list (defensive): keep its text
         "taskItem" | "listItem" => {
             let (text, rest) = split_leading_paragraph(content);
