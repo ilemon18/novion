@@ -169,13 +169,16 @@ config directory (`sharing.json`, `remote.json`, and `remote-identity/`).
 
 ## Tests
 
+Run the checks locally (there is no GitHub Actions CI workflow):
+
 ```bash
 pnpm test          # vitest
+pnpm build         # TypeScript type-check + Vite production build
 pnpm check:i18n    # every t() string has a translation row
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -D warnings
+cargo test --lib --manifest-path src-tauri/Cargo.toml
 ```
-
-CI runs the frontend and Rust suites on Ubuntu, Windows and macOS; the Linux job also enforces `cargo fmt --check` and `cargo clippy --lib -- -D warnings`.
 
 ## Tech stack
 

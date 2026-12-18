@@ -62,7 +62,7 @@ export function StorageIndicator() {
           onClick={openSettings}
           aria-label={`${t("Storage")}: ${label}`}
           className={cn(
-            "flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-[11.5px] transition-colors hover:bg-sidebar-hover",
+            "flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-[11.5px] transition-colors hover:bg-sidebar-hover",
             troubled
               ? "text-amber-600 dark:text-amber-300"
               : kind === "remote"
