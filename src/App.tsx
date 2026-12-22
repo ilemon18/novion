@@ -19,6 +19,7 @@ import { useWorkspace } from "@/store/workspace";
 import { useStorage } from "@/store/storage";
 import { useRemote } from "@/store/remote";
 import { startUpdateWatcher } from "@/store/update";
+import { startNotionAutoSyncWatcher } from "@/lib/notion-auto-sync";
 import { initAgentEvents, useAgent } from "@/store/agent";
 import { importDroppedFiles, isImportableFile } from "@/lib/import-actions";
 import { applyTheme, useUi } from "@/store/ui";
@@ -76,6 +77,7 @@ export default function App() {
     // one silent GitHub check per launch: the header button only appears when
     // there really is a newer release
     startUpdateWatcher();
+    startNotionAutoSyncWatcher();
   }, [init]);
 
   useEffect(() => {

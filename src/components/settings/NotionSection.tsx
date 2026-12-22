@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, errorMessage } from "@/lib/tauri";
+import { Switch } from "@/components/ui/switch";
+import { api, errorMessage, type NotionAutoSyncInterval } from "@/lib/tauri";
 import { useNotion } from "@/store/notion";
 import { useUi } from "@/store/ui";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,7 @@ export function NotionSection() {
   const loading = useNotion((s) => s.loading);
   const connecting = useNotion((s) => s.connecting);
   const settingParent = useNotion((s) => s.settingParent);
+  const savingAutoSync = useNotion((s) => s.savingAutoSync);
   const syncing = useNotion((s) => s.syncing);
   const progress = useNotion((s) => s.progress);
   const error = useNotion((s) => s.error);
@@ -35,6 +37,7 @@ export function NotionSection() {
   const connect = useNotion((s) => s.connect);
   const disconnect = useNotion((s) => s.disconnect);
   const setParent = useNotion((s) => s.setParent);
+  const setAutoSync = useNotion((s) => s.setAutoSync);
   const sync = useNotion((s) => s.sync);
   const clearError = useNotion((s) => s.clearError);
   const askConfirm = useUi((s) => s.askConfirm);
@@ -63,6 +66,8 @@ export function NotionSection() {
   const connected = info.connected;
   const hasParent = !!info.parentPageId;
   const busy = connecting || settingParent || syncing;
+  const autoSyncDisabled = savingAutoSync || busy || (!info.autoSync && (!connected || !hasParent));
+  const intervalDisabled = savingAutoSync || busy || !connected || !hasParent;
 
   const submitToken = async () => {
     setNotice(null);
@@ -287,6 +292,41 @@ export function NotionSection() {
             "One-way: Novion overwrites Notion. Archived notes stay in their own folder; notes in Trash are removed from Notion.",
           )}
         </p>
+
+        <div className="mt-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5">
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-[12.5px] font-medium">{t("Automatic sync")}</div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                {t("Automatically sync while Novion is open.")}
+              </p>
+            </div>
+            <Switch
+              checked={info.autoSync}
+              onChange={(enabled) => void setAutoSync(enabled, info.autoSyncIntervalDays)}
+              label={t("Automatic sync")}
+              disabled={autoSyncDisabled}
+            />
+          </div>
+          {info.autoSync ? (
+            <label className="mt-2 flex items-center justify-between gap-3 border-t border-border/60 pt-2 text-[11.5px] text-muted-foreground">
+              <span>{t("Sync interval")}</span>
+              <select
+                aria-label={t("Sync interval")}
+                value={info.autoSyncIntervalDays}
+                disabled={intervalDisabled}
+                onChange={(event) =>
+                  void setAutoSync(true, Number(event.target.value) as NotionAutoSyncInterval)
+                }
+                className="h-7 rounded-md border border-border bg-background px-2 text-[11.5px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <option value={1}>{t("Every day")}</option>
+                <option value={7}>{t("Every 7 days")}</option>
+                <option value={30}>{t("Every 30 days")}</option>
+              </select>
+            </label>
+          ) : null}
+        </div>
 
         {syncing ? (
           <div className="mt-3">

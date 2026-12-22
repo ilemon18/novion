@@ -851,6 +851,9 @@ struct Ctx<'a, R: Runtime> {
     paths: &'a Paths,
     ws: Workspace,
     cfg: notion::NotionConfig,
+    /// Target selected when this run started. Used to avoid publishing stale
+    /// mappings if the user retargeted Notion while the network run was active.
+    expected_parent_page_id: String,
     stats: SyncStats,
     uploads: ImageUploads,
     force: bool,
@@ -1522,6 +1525,7 @@ async fn build_ctx<'a, R: Runtime>(
 ) -> AppResult<Ctx<'a, R>> {
     let cfg = notion::snapshot(app);
     validate(&cfg)?;
+    let expected_parent_page_id = cfg.parent_page_id.clone();
     let ws = workspace::load_shared(paths).await?.as_ref().clone();
     let total = scope_nodes(&ws).len();
     Ok(Ctx {
@@ -1530,6 +1534,7 @@ async fn build_ctx<'a, R: Runtime>(
         paths,
         ws,
         cfg,
+        expected_parent_page_id,
         stats: SyncStats::default(),
         uploads: ImageUploads::new(),
         force,
@@ -1576,12 +1581,14 @@ pub async fn notion_sync_docs<R: Runtime>(
 /// Persists the page mapping and builds final statistics.
 async fn finish<R: Runtime>(mut ctx: Ctx<'_, R>) -> AppResult<SyncStats> {
     let now = now_ms();
-    ctx.cfg.last_sync_at = now;
-    notion::save(ctx.app, &ctx.cfg).await?;
-    notion::remember(ctx.app, &ctx.cfg);
+    let stored_sync_at = notion::update(ctx.app, |latest| {
+        let merged = notion::merge_sync_result(latest, &ctx.cfg, &ctx.expected_parent_page_id, now);
+        Ok(if merged { now } else { latest.last_sync_at })
+    })
+    .await?;
 
     let mut stats = std::mem::take(&mut ctx.stats);
-    stats.last_sync_at = now;
+    stats.last_sync_at = stored_sync_at;
     stats.parent_url = notion::page_url(&ctx.cfg.parent_page_id);
     stats.images_uploaded = ctx.uploads.uploaded;
     stats.images_failed = ctx.uploads.failed;

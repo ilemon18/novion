@@ -89,6 +89,7 @@ pub fn run() {
             notion::notion_connect,
             notion::notion_disconnect,
             notion::notion_set_parent,
+            notion::notion_set_auto_sync,
             notion_sync::notion_sync_docs,
             export::export_doc,
             export::export_workspace,

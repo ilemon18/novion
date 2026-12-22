@@ -237,6 +237,8 @@ export interface CommentFile {
   comments: CommentItem[];
 }
 
+export type NotionAutoSyncInterval = 1 | 7 | 30;
+
 export interface NotionState {
   connected: boolean;
   /** last 4 characters only */
@@ -249,6 +251,9 @@ export interface NotionState {
   syncedDocs: number;
   syncedFolders: number;
   lastSyncAt: number;
+  /** opt-in periodic incremental sync while Novion is open */
+  autoSync: boolean;
+  autoSyncIntervalDays: NotionAutoSyncInterval;
 }
 
 
@@ -713,6 +718,8 @@ export const api = {
   notionConnect: (token: string) => invoke<NotionConnection>("notion_connect", { token }),
   notionDisconnect: () => invoke<NotionState>("notion_disconnect"),
   notionSetParent: (target: string) => invoke<NotionParent>("notion_set_parent", { target }),
+  notionSetAutoSync: (enabled: boolean, intervalDays: NotionAutoSyncInterval) =>
+    invoke<NotionState>("notion_set_auto_sync", { enabled, intervalDays }),
   notionSync: (force = false) => invoke<NotionSyncStats>("notion_sync_docs", { force }),
   /**
    * Newest GitHub release, compared with this build.

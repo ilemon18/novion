@@ -26,6 +26,7 @@ const USER_AGENT: &str = concat!("Novion/", env!("CARGO_PKG_VERSION"));
 /// Notion allows ~3 requests per second on average; stay a little below it.
 const MIN_GAP: Duration = Duration::from_millis(360);
 const MAX_ATTEMPTS: u32 = 4;
+const AUTO_SYNC_INTERVALS: [u64; 3] = [1, 7, 30];
 
 // --------------------------------------------------------------------- state
 
@@ -117,6 +118,10 @@ pub struct NotionConfig {
     #[serde(default, deserialize_with = "deserialize_folders")]
     pub folders: HashMap<String, FolderLink>,
     pub last_sync_at: u64,
+    /// opt-in periodic incremental synchronization while Novion is open
+    pub auto_sync: bool,
+    /// one of [`AUTO_SYNC_INTERVALS`]; retained while `auto_sync` is off
+    pub auto_sync_interval_days: u64,
 }
 
 impl Default for NotionConfig {
@@ -132,6 +137,8 @@ impl Default for NotionConfig {
             pages: HashMap::new(),
             folders: HashMap::new(),
             last_sync_at: 0,
+            auto_sync: false,
+            auto_sync_interval_days: 1,
         }
     }
 }
@@ -145,8 +152,65 @@ impl NotionConfig {
     }
 }
 
+pub fn is_valid_auto_sync_interval(days: u64) -> bool {
+    AUTO_SYNC_INTERVALS.contains(&days)
+}
+
+fn configure_auto_sync(cfg: &mut NotionConfig, enabled: bool, interval_days: u64) -> AppResult<()> {
+    if !is_valid_auto_sync_interval(interval_days) {
+        return Err(AppError::new(
+            "notion_invalid_auto_sync_interval",
+            "自动同步间隔只能是 1 天、7 天或 30 天",
+        ));
+    }
+    if enabled && cfg.token().is_none() {
+        return Err(AppError::new(
+            "notion_no_token",
+            "还没有连接 Notion：请先验证并保存 Integration Token",
+        ));
+    }
+    if enabled && cfg.parent_page_id.is_empty() {
+        return Err(AppError::new(
+            "notion_no_parent",
+            "请先选择一个 Notion 页面作为同步目标",
+        ));
+    }
+    cfg.auto_sync = enabled;
+    cfg.auto_sync_interval_days = interval_days;
+    Ok(())
+}
+
+/// Merge the parts of a completed sync run back into the latest config.
+///
+/// A sync can run for several minutes, during which the user may change the
+/// automatic-sync preference. Only the mapping and sync timestamp belong to
+/// the run. If the connection or target changed meanwhile, discard the run's
+/// mappings instead of resurrecting stale state.
+pub fn merge_sync_result(
+    latest: &mut NotionConfig,
+    run: &NotionConfig,
+    expected_parent_page_id: &str,
+    now: u64,
+) -> bool {
+    if latest.token() != run.token() || latest.parent_page_id != expected_parent_page_id {
+        return false;
+    }
+    latest.pages = run.pages.clone();
+    latest.folders = run.folders.clone();
+    latest.parent_page_id = run.parent_page_id.clone();
+    latest.parent_page_title = run.parent_page_title.clone();
+    latest.parent_page_parent_id = run.parent_page_parent_id.clone();
+    latest.last_sync_at = now;
+    true
+}
+
 /// Cached view of `notion.json` so commands do not hit the disk on every call.
 pub struct NotionState(pub Mutex<NotionConfig>);
+
+/// Config writes happen in a few places: connect, target selection, preference
+/// changes, and the end of a potentially long sync. Serialize the read/modify/
+/// write sections so a stale snapshot cannot overwrite a newer preference.
+static CONFIG_WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn config_file<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
     let dir = app
@@ -164,7 +228,11 @@ pub fn load<R: Runtime>(app: &AppHandle<R>) -> NotionConfig {
     let Ok(bytes) = std::fs::read(&file) else {
         return NotionConfig::default();
     };
-    serde_json::from_slice::<NotionConfig>(&bytes).unwrap_or_default()
+    let mut cfg = serde_json::from_slice::<NotionConfig>(&bytes).unwrap_or_default();
+    if !is_valid_auto_sync_interval(cfg.auto_sync_interval_days) {
+        cfg.auto_sync_interval_days = 1;
+    }
+    cfg
 }
 
 /// Persists the config atomically and keeps the token file private.
@@ -200,6 +268,21 @@ pub fn remember<R: Runtime>(app: &AppHandle<R>, cfg: &NotionConfig) {
             *guard = cfg.clone();
         }
     }
+}
+
+/// Atomically apply a mutation against the latest cached config, persist it,
+/// and publish the result to the cache.
+pub async fn update<R, T, F>(app: &AppHandle<R>, mutate: F) -> AppResult<T>
+where
+    R: Runtime,
+    F: FnOnce(&mut NotionConfig) -> AppResult<T>,
+{
+    let _guard = CONFIG_WRITE_LOCK.lock().await;
+    let mut cfg = snapshot(app);
+    let value = mutate(&mut cfg)?;
+    save(app, &cfg).await?;
+    remember(app, &cfg);
+    Ok(value)
 }
 
 // -------------------------------------------------------------------- client
@@ -812,6 +895,8 @@ pub struct NotionStateInfo {
     pub synced_docs: usize,
     pub synced_folders: usize,
     pub last_sync_at: u64,
+    pub auto_sync: bool,
+    pub auto_sync_interval_days: u64,
 }
 
 fn state_info(cfg: &NotionConfig) -> NotionStateInfo {
@@ -838,6 +923,8 @@ fn state_info(cfg: &NotionConfig) -> NotionStateInfo {
         synced_docs: cfg.pages.values().filter(|link| !link.in_trash).count(),
         synced_folders: cfg.folders.values().filter(|link| !link.in_trash).count(),
         last_sync_at: cfg.last_sync_at,
+        auto_sync: cfg.auto_sync,
+        auto_sync_interval_days: cfg.auto_sync_interval_days,
     }
 }
 
@@ -896,24 +983,25 @@ pub async fn notion_connect<R: Runtime>(
         .unwrap_or("")
         .to_string();
 
-    let mut cfg = snapshot(&app);
-    let switched_token = cfg.token() != Some(token.as_str());
-    cfg.token = Some(token);
-    cfg.bot_name = bot_name.clone();
-    cfg.workspace_name = workspace_name.clone();
-    if switched_token {
-        // a new token may point at a totally different integration
-        cfg.parent_page_id.clear();
-        cfg.parent_page_title.clear();
-        cfg.parent_page_parent_id.clear();
-        cfg.pages.clear();
-        cfg.folders.clear();
-    }
-    save(&app, &cfg).await?;
-    remember(&app, &cfg);
+    let state = update(&app, |cfg| {
+        let switched_token = cfg.token() != Some(token.as_str());
+        cfg.token = Some(token);
+        cfg.bot_name = bot_name.clone();
+        cfg.workspace_name = workspace_name.clone();
+        if switched_token {
+            // a new token may point at a totally different integration
+            cfg.parent_page_id.clear();
+            cfg.parent_page_title.clear();
+            cfg.parent_page_parent_id.clear();
+            cfg.pages.clear();
+            cfg.folders.clear();
+        }
+        Ok(state_info(cfg))
+    })
+    .await?;
 
     Ok(NotionConnection {
-        state: state_info(&cfg),
+        state,
         workspace_name,
         bot_name,
     })
@@ -921,10 +1009,11 @@ pub async fn notion_connect<R: Runtime>(
 
 #[tauri::command]
 pub async fn notion_disconnect<R: Runtime>(app: AppHandle<R>) -> AppResult<NotionStateInfo> {
-    let cfg = NotionConfig::default();
-    save(&app, &cfg).await?;
-    remember(&app, &cfg);
-    Ok(state_info(&cfg))
+    update(&app, |cfg| {
+        *cfg = NotionConfig::default();
+        Ok(state_info(cfg))
+    })
+    .await
 }
 
 #[derive(Debug, Serialize)]
@@ -983,25 +1072,39 @@ pub async fn notion_set_parent<R: Runtime>(
         }
     };
 
-    let mut cfg = snapshot(&app);
-    let reset = !cfg.parent_page_id.is_empty() && cfg.parent_page_id != id;
-    if reset {
-        cfg.pages.clear();
-        cfg.folders.clear();
-    }
-    cfg.parent_page_id = id.clone();
-    cfg.parent_page_title = title.clone();
-    cfg.parent_page_parent_id = parent_parent_id;
-    save(&app, &cfg).await?;
-    remember(&app, &cfg);
+    let (reset, state) = update(&app, |cfg| {
+        let reset = !cfg.parent_page_id.is_empty() && cfg.parent_page_id != id;
+        if reset {
+            cfg.pages.clear();
+            cfg.folders.clear();
+        }
+        cfg.parent_page_id = id.clone();
+        cfg.parent_page_title = title.clone();
+        cfg.parent_page_parent_id = parent_parent_id;
+        Ok((reset, state_info(cfg)))
+    })
+    .await?;
 
     Ok(NotionParent {
         id: id.clone(),
         title,
         url: page_url(&id),
         reset,
-        state: state_info(&cfg),
+        state,
     })
+}
+
+#[tauri::command]
+pub async fn notion_set_auto_sync<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+    interval_days: u64,
+) -> AppResult<NotionStateInfo> {
+    update(&app, |cfg| {
+        configure_auto_sync(cfg, enabled, interval_days)?;
+        Ok(state_info(cfg))
+    })
+    .await
 }
 
 /// Convenience for the sync module: the shared title property payload.
@@ -1062,6 +1165,102 @@ mod tests {
         assert!(folder.title.is_empty());
         assert_eq!(cfg.parent_page_id, "root-page");
         assert_eq!(cfg.last_sync_at, 42);
+        assert!(!cfg.auto_sync);
+        assert_eq!(cfg.auto_sync_interval_days, 1);
+    }
+
+    #[test]
+    fn round_trips_auto_sync_preferences() {
+        let cfg = NotionConfig {
+            token: Some("ntn_auto_sync_token_value".to_string()),
+            parent_page_id: "root-page".to_string(),
+            auto_sync: true,
+            auto_sync_interval_days: 30,
+            ..NotionConfig::default()
+        };
+        let encoded = serde_json::to_string(&cfg).unwrap();
+        let decoded: NotionConfig = serde_json::from_str(&encoded).unwrap();
+        assert!(decoded.auto_sync);
+        assert_eq!(decoded.auto_sync_interval_days, 30);
+    }
+
+    #[test]
+    fn validates_auto_sync_preferences() {
+        let mut cfg = NotionConfig::default();
+        assert_eq!(
+            configure_auto_sync(&mut cfg, true, 1)
+                .err()
+                .map(|err| err.code),
+            Some("notion_no_token".to_string())
+        );
+        cfg.token = Some("ntn_auto_sync_token_value".to_string());
+        assert_eq!(
+            configure_auto_sync(&mut cfg, true, 7)
+                .err()
+                .map(|err| err.code),
+            Some("notion_no_parent".to_string())
+        );
+        cfg.parent_page_id = "root-page".to_string();
+        assert_eq!(
+            configure_auto_sync(&mut cfg, true, 2)
+                .err()
+                .map(|err| err.code),
+            Some("notion_invalid_auto_sync_interval".to_string())
+        );
+        configure_auto_sync(&mut cfg, true, 30).unwrap();
+        assert!(cfg.auto_sync);
+        assert_eq!(cfg.auto_sync_interval_days, 30);
+        configure_auto_sync(&mut cfg, false, 7).unwrap();
+        assert!(!cfg.auto_sync);
+        assert_eq!(cfg.auto_sync_interval_days, 7);
+    }
+
+    #[test]
+    fn merges_sync_results_without_overwriting_preferences() {
+        let mut run = NotionConfig {
+            token: Some("ntn_auto_sync_token_value".to_string()),
+            parent_page_id: "replacement-root".to_string(),
+            parent_page_title: "Replacement".to_string(),
+            ..NotionConfig::default()
+        };
+        run.pages.insert(
+            "doc-1".to_string(),
+            PageLink {
+                page_id: "page-1".to_string(),
+                ..PageLink::default()
+            },
+        );
+        let mut latest = NotionConfig {
+            token: run.token.clone(),
+            parent_page_id: "root-page".to_string(),
+            auto_sync: true,
+            auto_sync_interval_days: 30,
+            ..NotionConfig::default()
+        };
+
+        assert!(merge_sync_result(&mut latest, &run, "root-page", 99));
+        assert_eq!(latest.parent_page_id, "replacement-root");
+        assert_eq!(latest.last_sync_at, 99);
+        assert!(latest.pages.contains_key("doc-1"));
+        assert!(latest.auto_sync);
+        assert_eq!(latest.auto_sync_interval_days, 30);
+
+        let mut retargeted = latest.clone();
+        retargeted.parent_page_id = "another-target".to_string();
+        retargeted.pages.clear();
+        assert!(!merge_sync_result(&mut retargeted, &run, "root-page", 100));
+        assert!(retargeted.pages.is_empty());
+        assert_eq!(retargeted.last_sync_at, 99);
+
+        let mut disconnected = latest;
+        disconnected.token = None;
+        assert!(!merge_sync_result(
+            &mut disconnected,
+            &run,
+            "root-page",
+            100
+        ));
+        assert!(disconnected.token.is_none());
     }
 
     #[test]

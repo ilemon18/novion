@@ -43,6 +43,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
 
   notion_no_token: "Notion is not connected yet.",
   notion_no_parent: "Choose a Notion page as the sync target first.",
+  notion_invalid_auto_sync_interval: "Choose an automatic sync interval of 1, 7, or 30 days.",
   notion_invalid_token: "That token does not look like a Notion integration token.",
   notion_unauthorized: "Notion rejected the token. Check that it is complete and still active.",
   notion_forbidden: "The Notion integration has no access to that page. Share the page with it.",
