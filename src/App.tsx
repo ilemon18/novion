@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { CheckCircle2, Info, PanelLeft, TriangleAlert, X } from "lucide-react";
 import { Sidebar } from "@/components/sidebar/Sidebar";
+import { AgentRail, AgentSidebar } from "@/components/agent/AgentSidebar";
 import { EmptyState } from "@/components/EmptyState";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RemoteBadge } from "@/components/RemoteBadge";
@@ -18,6 +19,7 @@ import { useWorkspace } from "@/store/workspace";
 import { useStorage } from "@/store/storage";
 import { useRemote } from "@/store/remote";
 import { startUpdateWatcher } from "@/store/update";
+import { initAgentEvents, useAgent } from "@/store/agent";
 import { importDroppedFiles, isImportableFile } from "@/lib/import-actions";
 import { applyTheme, useUi } from "@/store/ui";
 import { installLongPressWindowDrag } from "@/lib/window-drag";
@@ -56,6 +58,8 @@ export default function App() {
   const commandOpen = useUi((s) => s.commandOpen);
   const focusMode = useUi((s) => s.focusMode);
   const sidebarOpen = useUi((s) => s.sidebarOpen);
+  const agentEnabled = useUi((s) => s.features.agent);
+  const agentOpen = useUi((s) => s.agentOpen);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const rootPath = useWorkspace((s) => s.rootPath);
   const fatal = useWorkspace((s) => s.fatal);
@@ -63,6 +67,7 @@ export default function App() {
   const remoteConnected = useRemote((s) => !!s.status?.connected);
 
   const booted = useRef(false);
+  const agentRootRef = useRef<string | null>(null);
   useEffect(() => {
     if (booted.current) return;
     booted.current = true;
@@ -72,6 +77,33 @@ export default function App() {
     // there really is a newer release
     startUpdateWatcher();
   }, [init]);
+
+  useEffect(() => {
+    void initAgentEvents();
+  }, []);
+
+  useEffect(() => {
+    if (!rootPath) return;
+    const previous = agentRootRef.current;
+    agentRootRef.current = rootPath;
+    if (previous && previous !== rootPath) {
+      const agent = useAgent.getState();
+      if (agent.runId || agent.sending) void agent.stop();
+    }
+  }, [rootPath]);
+
+  useEffect(() => {
+    if (!agentEnabled || !rootPath || remoteConnected) return;
+    void useAgent.getState().loadView();
+    void useAgent.getState().loadChat();
+  }, [agentEnabled, remoteConnected, rootPath]);
+
+
+  useEffect(() => {
+    if (!remoteConnected) return;
+    const agent = useAgent.getState();
+    if (agent.runId || agent.sending) void agent.stop();
+  }, [remoteConnected]);
 
   useEffect(() => {
     if (!remoteConnected) return;
@@ -334,6 +366,10 @@ export default function App() {
             />
           )}
         </main>
+
+        {agentEnabled && !focusMode && !fatal && (
+          agentOpen ? <AgentSidebar /> : <AgentRail />
+        )}
 
         <ConfirmDialog />
         <SearchDialog />

@@ -1,3 +1,4 @@
+mod agent;
 mod assets;
 mod atomic;
 mod comments;
@@ -113,6 +114,18 @@ pub fn run() {
             mcp::mcp_rotate_token,
             mcp::mcp_start,
             mcp::mcp_stop,
+            agent::agent_get_state,
+            agent::agent_scan_providers,
+            agent::agent_import_candidate,
+            agent::agent_save_provider,
+            agent::agent_delete_provider,
+            agent::agent_set_default_model,
+            agent::agent_fetch_models,
+            agent::agent_get_chat,
+            agent::agent_clear_chat,
+            agent::agent_send,
+            agent::agent_stop,
+            agent::agent_resolve_tool,
             remote::share_get_status,
             remote::share_set_port,
             remote::share_set_device_name,
@@ -149,6 +162,7 @@ pub fn run() {
             app.manage(notion::NotionState(Mutex::new(notion)));
             app.manage(update::UpdateState::default());
             app.manage(mcp::McpState::default());
+            app.manage(agent::AgentState::new(app.handle()));
             app.manage(remote::RemoteState::new(app.handle()));
 
             if let Some(window) = app.get_webview_window("main") {

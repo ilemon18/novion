@@ -1,4 +1,5 @@
 import {
+  Bot,
   HardDrive,
   Info,
   NotebookPen,
@@ -17,6 +18,7 @@ import { useT } from "@/i18n";
 import { useUi } from "@/store/ui";
 import { GeneralSection } from "./GeneralSection";
 import { EditorSection } from "./EditorSection";
+import { AgentSection } from "./AgentSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { StorageSection } from "./StorageSection";
 import { NotionSection } from "./NotionSection";
@@ -27,6 +29,7 @@ import { AboutSection } from "./AboutSection";
 export type SettingsSectionId =
   | "general"
   | "editor"
+  | "agent"
   | "appearance"
   | "storage"
   | "sharing"
@@ -58,6 +61,12 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
     label: "Editor",
     icon: SlidersHorizontal,
     component: EditorSection,
+  },
+  {
+    id: "agent",
+    label: "Agent",
+    icon: Bot,
+    component: AgentSection,
   },
   {
     id: "appearance",

@@ -1,0 +1,95 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+  agentSend: vi.fn(),
+  agentStop: vi.fn(async () => undefined),
+  agentClearChat: vi.fn(async () => undefined),
+  agentResolveTool: vi.fn(async () => undefined),
+  agentGetState: vi.fn(),
+  agentGetChat: vi.fn(),
+  ensure: vi.fn(),
+}));
+
+vi.mock("@/lib/tauri", () => ({
+  api,
+  errorMessage: (error: unknown) => String(error),
+  onAgentEvent: vi.fn(async () => () => undefined),
+}));
+
+vi.mock("@/store/workspace", () => ({
+  useWorkspace: {
+    getState: () => ({ rootPath: "/workspace", apply: vi.fn(), setError: vi.fn() }),
+  },
+}));
+
+vi.mock("@/lib/save-scheduler", () => ({
+  saveQueue: { flushAll: vi.fn(async () => undefined) },
+}));
+
+vi.mock("@/components/editor/doc-events", () => ({
+  emitDocChanged: vi.fn(),
+}));
+
+import { useAgent } from "./agent";
+
+function resetAgent() {
+  useAgent.setState({
+    view: null,
+    messages: [],
+    runId: null,
+    lastRunId: null,
+    sending: false,
+    cancelPending: false,
+    chatEpoch: 0,
+    loading: false,
+    error: null,
+    buffered: [],
+  });
+  api.agentSend.mockReset();
+  api.agentStop.mockClear();
+}
+
+describe("Agent conversation state", () => {
+  beforeEach(resetAgent);
+
+  it("turns pending tools into rejected cards when a run fails", () => {
+    const store = useAgent.getState();
+    store.receive({ runId: "run_1", event: { type: "textDelta", text: "Working" } });
+    store.receive({
+      runId: "run_1",
+      event: {
+        type: "toolApprovalRequired",
+        call: { callId: "call_1", name: "update_note", arguments: {}, status: "pending" },
+      },
+    });
+
+    store.receive({ runId: "run_1", event: { type: "runFailed", message: "cancelled" } });
+    const message = useAgent.getState().messages[0];
+    expect(message.tools?.[0].status).toBe("rejected");
+    expect(useAgent.getState().runId).toBeNull();
+
+    useAgent.getState().receive({ runId: "run_1", event: { type: "textDelta", text: "late" } });
+    expect(useAgent.getState().messages[0].text).toBe("Working");
+  });
+
+  it("cancels a run that was still starting when Stop was pressed", async () => {
+    let finishSend!: (value: unknown) => void;
+    api.agentSend.mockReturnValue(
+      new Promise((resolve) => {
+        finishSend = resolve;
+      }),
+    );
+
+    const pending = useAgent.getState().send("hello", null);
+    await Promise.resolve();
+    await useAgent.getState().stop();
+    finishSend({
+      runId: "run_starting",
+      userMessage: { id: "u1", role: "user", text: "hello", createdAt: 1 },
+    });
+    await pending;
+
+    expect(api.agentStop).toHaveBeenCalledWith(null);
+    expect(api.agentStop).toHaveBeenCalledWith("run_starting");
+  });
+});

@@ -1,22 +1,34 @@
 /**
- * Tiny in-process event bus for document saves.
+ * Tiny in-process event bus for document writes.
  *
- * Embedded-note blocks need to know when the note they mirror was written, but
- * routing that through the workspace store would re-render every consumer on
- * each autosave. A module-level set keeps the subscription local to the blocks
- * that actually care.
+ * Embedded-note blocks need to know when the note they mirror was written, and
+ * the open editor needs to replace its local copy after an in-app agent tool
+ * writes the same document. Keeping this local avoids re-rendering every tree
+ * consumer on each autosave.
  */
 type Listener = (docId: string) => void;
 
-const listeners = new Set<Listener>();
+const savedListeners = new Set<Listener>();
+const changedListeners = new Set<Listener>();
 
 export function onDocSaved(listener: Listener): () => void {
-  listeners.add(listener);
+  savedListeners.add(listener);
   return () => {
-    listeners.delete(listener);
+    savedListeners.delete(listener);
   };
 }
 
 export function emitDocSaved(docId: string): void {
-  for (const listener of listeners) listener(docId);
+  for (const listener of savedListeners) listener(docId);
+}
+
+export function onDocChanged(listener: Listener): () => void {
+  changedListeners.add(listener);
+  return () => {
+    changedListeners.delete(listener);
+  };
+}
+
+export function emitDocChanged(docId: string): void {
+  for (const listener of changedListeners) listener(docId);
 }

@@ -227,6 +227,10 @@ impl RemoteState {
         })
     }
 
+    pub async fn is_connected(&self) -> bool {
+        self.inner.session.lock().await.is_some()
+    }
+
     async fn session_state(&self) -> RemoteStatus {
         let guard = self.inner.session.lock().await;
         match guard.as_ref() {

@@ -15,7 +15,7 @@ import {
 import { api, errorCode, errorMessage, type Backlink } from "@/lib/tauri";
 import { saveQueue } from "@/lib/save-scheduler";
 import { clearActiveEditor, setActiveEditor } from "@/lib/editor-registry";
-import { emitDocSaved } from "./doc-events";
+import { emitDocSaved, onDocChanged } from "./doc-events";
 import { decideExternalChange, sameBody } from "@/lib/external-change";
 import { ancestorFolders, isTrashed, useWorkspace } from "@/store/workspace";
 import { useRemote } from "@/store/remote";
@@ -384,6 +384,14 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     setLoaded(null);
     setRevision((value) => value + 1);
   }, [docKey]);
+
+  useEffect(
+    () =>
+      onDocChanged((changedId) => {
+        if (changedId === docId) reloadFromDisk();
+      }),
+    [docId, reloadFromDisk],
+  );
 
   // load the document on demand, then hand the editor its own payload
   useEffect(() => {

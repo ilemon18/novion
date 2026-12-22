@@ -159,4 +159,21 @@ describe("Novion Paper theme", () => {
     const second = await loadUi(older);
     expect(second.useUi.getState().features.tabs).toBe(false);
   });
+
+  it("turns the Agent panel on by default and remembers when it is disabled", async () => {
+    const storage = memoryStorage({
+      "novion:features": JSON.stringify({ outline: true, tabs: true }),
+    });
+    const first = await loadUi(storage);
+    expect(first.useUi.getState().features.agent).toBe(true);
+    expect(first.useUi.getState().agentOpen).toBe(true);
+
+    first.useUi.getState().setFeature("agent", false);
+    first.useUi.getState().setAgentOpen(false);
+    vi.resetModules();
+    const second = await import("./ui");
+    expect(second.useUi.getState().features.agent).toBe(false);
+    expect(second.useUi.getState().agentOpen).toBe(false);
+  });
+
 });

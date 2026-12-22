@@ -8,7 +8,6 @@ import {
   RotateCcw,
   Trash2,
   Undo2,
-  X,
 } from "lucide-react";
 import {
   COMPLETED_ID,
@@ -217,23 +216,15 @@ export function BuiltinSections() {
               </span>
               <span className="flex w-6 shrink-0 items-center justify-end">
                 {isTrash && docs > 0 && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        size="iconSm"
-                        variant="ghost"
-                        className="opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100"
-                        aria-label={t("Trash actions")}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent>
-                      <DropdownMenuItem destructive onSelect={askEmptyTrash}>
-                        <X /> {t("Empty Trash")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <Button
+                    size="iconSm"
+                    variant="ghost"
+                    className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                    aria-label={t("Empty Trash")}
+                    onClick={askEmptyTrash}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
                 )}
               </span>
             </div>

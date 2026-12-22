@@ -5,6 +5,7 @@ export type ThemeMode = "system" | "light" | "dark";
 export type SettingsSection =
   | "general"
   | "editor"
+  | "agent"
   | "appearance"
   | "storage"
   | "sharing"
@@ -74,6 +75,8 @@ const FONT_SIZE_KEY = "novion:doc-font-size";
 const FONT_SIZE_VERSION_KEY = "novion:doc-font-size-v";
 const DOC_FONT_KEY = "novion:doc-font";
 const OUTLINE_KEY = "novion:outline-open";
+const AGENT_OPEN_KEY = "novion:agent-open";
+const AGENT_WIDTH_KEY = "novion:agent-width";
 const FONT_SIZE_VERSION = 3;
 
 export const FONT_SIZE_MIN = 13;
@@ -133,6 +136,7 @@ function readAutoUpdate(): boolean {
  * small pool of editors warm, so users opt into it from Settings → General.
  */
 export interface FeatureFlags {
+  agent: boolean;
   outline: boolean;
   history: boolean;
   bubbleMenu: boolean;
@@ -141,6 +145,7 @@ export interface FeatureFlags {
 }
 
 export const FEATURE_DEFAULTS: FeatureFlags = {
+  agent: true,
   outline: true,
   history: true,
   bubbleMenu: true,
@@ -175,6 +180,15 @@ function readSidebarOpen(): boolean {
   return localStorage.getItem(SIDEBAR_OPEN_KEY) !== "0";
 }
 
+function readAgentOpen(): boolean {
+  return localStorage.getItem(AGENT_OPEN_KEY) !== "0";
+}
+
+function readAgentWidth(): number {
+  const value = Number(localStorage.getItem(AGENT_WIDTH_KEY));
+  return Number.isFinite(value) && value >= 300 && value <= 480 ? value : 360;
+}
+
 const clampFontSize = (v: number) =>
   Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(v)));
 
@@ -206,6 +220,7 @@ function readSettingsSection(): SettingsSection {
   const v = localStorage.getItem(SETTINGS_SECTION_KEY);
   return v === "general" ||
     v === "editor" ||
+    v === "agent" ||
     v === "appearance" ||
     v === "storage" ||
     v === "sharing" ||
@@ -267,6 +282,8 @@ export interface UiState {
   sidebarWidth: number;
   /** false = the left rail is collapsed and the content gets the full width */
   sidebarOpen: boolean;
+  agentWidth: number;
+  agentOpen: boolean;
   confirm: ConfirmState;
   searchOpen: boolean;
   settingsOpen: boolean;
@@ -297,6 +314,9 @@ export interface UiState {
   setSidebarWidth: (w: number) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
+  setAgentWidth: (w: number) => void;
+  setAgentOpen: (open: boolean) => void;
+  toggleAgent: () => void;
   askConfirm: (state: Omit<ConfirmState, "open">) => void;
   closeConfirm: () => void;
   setSearchOpen: (open: boolean) => void;
@@ -328,6 +348,8 @@ export const useUi = create<UiState>((set, get) => ({
   docFont: readDocFont(),
   sidebarWidth: readWidth(),
   sidebarOpen: readSidebarOpen(),
+  agentWidth: readAgentWidth(),
+  agentOpen: readAgentOpen(),
   confirm: { open: false, title: "" },
   searchOpen: false,
   settingsOpen: false,
@@ -361,11 +383,12 @@ export const useUi = create<UiState>((set, get) => ({
   setFeature: (key, value) => {
     const features = { ...get().features, [key]: value };
     localStorage.setItem(FEATURES_KEY, JSON.stringify(features));
-    // Tabs change the shell, not TipTap's extension list. Bumping featuresRev
-    // would needlessly tear down every warm editor as the user flips the switch.
+    // Tabs and Agent change the shell, not TipTap's extension list. Bumping
+    // featuresRev would needlessly tear down every warm editor as the user
+    // flips either switch.
     set((state) => ({
       features,
-      featuresRev: key === "tabs" ? state.featuresRev : state.featuresRev + 1,
+      featuresRev: key === "tabs" || key === "agent" ? state.featuresRev : state.featuresRev + 1,
     }));
   },
 
@@ -398,6 +421,23 @@ export const useUi = create<UiState>((set, get) => ({
     const next = !get().sidebarOpen;
     localStorage.setItem(SIDEBAR_OPEN_KEY, next ? "1" : "0");
     set({ sidebarOpen: next });
+  },
+
+  setAgentWidth: (w) => {
+    const width = Math.min(480, Math.max(300, Math.round(w)));
+    localStorage.setItem(AGENT_WIDTH_KEY, String(width));
+    set({ agentWidth: width });
+  },
+
+  setAgentOpen: (agentOpen) => {
+    localStorage.setItem(AGENT_OPEN_KEY, agentOpen ? "1" : "0");
+    set({ agentOpen });
+  },
+
+  toggleAgent: () => {
+    const next = !get().agentOpen;
+    localStorage.setItem(AGENT_OPEN_KEY, next ? "1" : "0");
+    set({ agentOpen: next });
   },
 
   askConfirm: (state) => set({ confirm: { ...state, open: true } }),

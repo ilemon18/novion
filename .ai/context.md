@@ -14,6 +14,7 @@
 |------|-------|
 | **Sidebar UI** | `src/components/sidebar/Sidebar.tsx`, `TreeList.tsx`, `TreeRow.tsx` |
 | **Sidebar menus** | `src/components/sidebar/node-actions.ts` (one action list for `⋮` + right-click), `NodeContextMenu.tsx`, `src/components/ui/float-menu.tsx` (fixed-position, no popper) |
+| **Agent panel** | `src/components/agent/AgentSidebar.tsx`, `src/store/agent.ts`, `src/components/settings/AgentSection.tsx` — workspace-level third column; default-on `features.agent` |
 | **New-node targets** | `src/lib/tree-targets.ts` (system groups / trash / archive never host new nodes) |
 | **In-app updates** | `src-tauri/src/update.rs` (GitHub Releases check/download/install), `src/store/update.ts` (state machine + opt-in auto check/download), `src/lib/update-view.ts` (one status → label/icon/tone mapping), `src/components/editor/UpdateButton.tsx`, `src/components/settings/AboutSection.tsx` (the "Automatic updates" switch) |
 | **Editor UI** | `src/components/editor/DocView.tsx`, `DocEditor.tsx`, `DocTitle.tsx`, `DocRecovery.tsx` (corrupt-document recovery panel) |
@@ -43,6 +44,7 @@
 | **Notion sync** | `src-tauri/src/notion.rs` (token, HTTP, errors), `notion_blocks.rs` (TipTap → Notion), `notion_sync.rs` (one-way Novion → Notion mirror: incremental/forced body push, trash propagation, self-healing sync root, 已归档 folder) |
 | **Notion UI** | `src/components/settings/NotionSection.tsx`, `src/store/notion.ts` |
 | **MCP server** | `src-tauri/src/mcp.rs` (18 tools, stateless Streamable HTTP, bearer auth), `src-tauri/src/config.rs` (`mcpPort` / `mcpToken`), `src/components/settings/McpSection.tsx`, `src/lib/tauri.ts` |
+| **Agent backend** | `src-tauri/src/agent/` — env/local model discovery, OpenAI-compatible/Anthropic/Gemini adapters, provider/chat store, MCP-backed orchestration and per-write approval |
 | **LAN sharing** | `src-tauri/src/remote/` — `mod.rs` (commands, session, pairing lifecycle), `store.rs` (config, token hashes, CA/cert), `server.rs` (HTTPS routes, RPC dispatch), `client.rs` (pair/hello/pinned RPC), `discovery.rs` (mDNS), `asset_proxy.rs` (client image proxy); `src/store/remote.ts`, `src/components/settings/SharingSection.tsx`, `src/lib/tauri.ts` |
 | **Atomic writes** | `src-tauri/src/atomic.rs` (temp → fsync → rename) |
 | **Error types** | `src-tauri/src/error.rs` (structured {code, message}) |
@@ -129,7 +131,7 @@ No app launch or UI driving unless the user asks.
 - **Path traversal**: All paths validated in `paths.rs`, never trust input
 
 ### MCP
-- **Loopback only**: binds to `127.0.0.1`; never starts with the app
+- **Loopback only**: the settings-managed public server binds to `127.0.0.1` and never starts with the app. Agent runs may start a separate ephemeral `:0` internal MCP listener with a random in-memory token; it reuses the same tool router and never changes the public MCP settings.
 - **Tools only**: note and folder tools plus a `sync_notion` trigger for the Settings mirror; no resources, prompts, permanent delete, history, or asset upload
 - **Revisions**: `get_note` returns an opaque `revision`; `update_note` requires `expected_revision` and replaces the full body
 - **Remote lock**: MCP settings are blocked while connected to a shared workspace

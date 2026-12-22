@@ -51,6 +51,23 @@ struct RunningServer {
     auth: Arc<RwLock<AuthPolicy>>,
 }
 
+/// A private MCP listener used by the in-app agent. It exposes exactly the same
+/// `NovionMcp` tools as the public server, but binds an ephemeral loopback port
+/// with an in-memory bearer token and never changes the user's MCP settings.
+pub struct InternalMcp {
+    pub endpoint: String,
+    pub token: String,
+    cancellation: CancellationToken,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+impl InternalMcp {
+    pub async fn shutdown(self) {
+        self.cancellation.cancel();
+        let _ = self.task.await;
+    }
+}
+
 #[derive(Default)]
 pub struct McpState {
     server: Mutex<Option<RunningServer>>,
@@ -231,6 +248,47 @@ pub async fn mcp_start(
         auth,
     });
     Ok(status(&config, true, port))
+}
+
+pub async fn spawn_internal(app: AppHandle<tauri::Wry>) -> AppResult<InternalMcp> {
+    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .map_err(|error| AppError::wrap("启动内部 Agent MCP 失败", error))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| AppError::wrap("读取内部 MCP 端口失败", error))?
+        .port();
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let cancellation = CancellationToken::new();
+    let service_cancel = cancellation.child_token();
+    let app_for_tools = app.clone();
+    let service = StreamableHttpService::new(
+        move || Ok(NovionMcp::new(app_for_tools.clone())),
+        LocalSessionManager::default().into(),
+        transport_config(service_cancel),
+    );
+    let auth = Arc::new(RwLock::new(AuthPolicy {
+        required: true,
+        token: token.clone(),
+    }));
+    let router = Router::new()
+        .nest_service("/mcp", service)
+        .layer(middleware::from_fn_with_state(auth, authorize_request));
+    let shutdown = cancellation.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        if let Err(error) = axum::serve(listener, router)
+            .with_graceful_shutdown(async move { shutdown.cancelled().await })
+            .await
+        {
+            eprintln!("[novion] internal agent MCP stopped: {error}");
+        }
+    });
+    Ok(InternalMcp {
+        endpoint: format!("http://127.0.0.1:{port}/mcp"),
+        token,
+        cancellation,
+        task,
+    })
 }
 
 #[tauri::command]

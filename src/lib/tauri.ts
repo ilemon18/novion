@@ -55,6 +55,87 @@ export interface Backlink {
   context: string;
 }
 
+export type AgentProviderKind = "openai_compatible" | "anthropic" | "gemini";
+
+export interface AgentProviderSummary {
+  id: string;
+  name: string;
+  kind: AgentProviderKind;
+  baseUrl: string;
+  hasApiKey: boolean;
+  apiKeyHint: string | null;
+  models: string[];
+  defaultModel: string | null;
+  insecureHttp: boolean;
+  source: string;
+}
+
+export interface AgentStateView {
+  providers: AgentProviderSummary[];
+  defaultProviderId: string | null;
+  defaultModel: string | null;
+}
+
+export interface AgentProviderInput {
+  id?: string | null;
+  name: string;
+  kind: AgentProviderKind;
+  baseUrl: string;
+  apiKey?: string | null;
+  defaultModel?: string | null;
+  insecureHttp?: boolean;
+}
+
+export interface AgentDiscoveredProvider {
+  candidateId: string;
+  name: string;
+  kind: AgentProviderKind;
+  baseUrl: string;
+  source: string;
+  detail: string;
+  hasApiKey: boolean;
+  apiKeyHint: string | null;
+  models: string[];
+  insecureHttp: boolean;
+}
+
+export interface AgentChatMessage {
+  id: string;
+  role: "user" | "assistant" | string;
+  text: string;
+  createdAt: number;
+}
+
+export interface AgentChatThread {
+  messages: AgentChatMessage[];
+}
+
+export interface AgentSendResult {
+  runId: string;
+  userMessage: AgentChatMessage;
+}
+
+export interface AgentToolUpdate {
+  callId: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  status: string;
+}
+
+export type AgentRunEvent =
+  | { type: "textDelta"; text: string }
+  | { type: "toolStarted"; call: AgentToolUpdate }
+  | { type: "toolApprovalRequired"; call: AgentToolUpdate }
+  | { type: "toolFinished"; call: AgentToolUpdate }
+  | { type: "workspaceChanged"; docIds: string[] }
+  | { type: "runFinished"; message: AgentChatMessage }
+  | { type: "runFailed"; message: string };
+
+export interface AgentEventEnvelope {
+  runId: string;
+  event: AgentRunEvent;
+}
+
 export interface ImportStats {
   docs: number;
   folders: number;
@@ -607,6 +688,25 @@ export const api = {
   mcpRotateToken: () => invoke<McpStatus>("mcp_rotate_token"),
   mcpStart: () => invoke<McpStatus>("mcp_start"),
   mcpStop: () => invoke<McpStatus>("mcp_stop"),
+  agentGetState: () => invoke<AgentStateView>("agent_get_state"),
+  agentScanProviders: () => invoke<AgentDiscoveredProvider[]>("agent_scan_providers"),
+  agentImportCandidate: (candidateId: string) =>
+    invoke<AgentStateView>("agent_import_candidate", { candidateId }),
+  agentSaveProvider: (input: AgentProviderInput) =>
+    invoke<AgentStateView>("agent_save_provider", { input }),
+  agentDeleteProvider: (providerId: string) =>
+    invoke<AgentStateView>("agent_delete_provider", { providerId }),
+  agentSetDefaultModel: (providerId: string, model: string) =>
+    invoke<AgentStateView>("agent_set_default_model", { providerId, model }),
+  agentFetchModels: (providerId: string) =>
+    invoke<AgentStateView>("agent_fetch_models", { providerId }),
+  agentGetChat: () => invoke<AgentChatThread>("agent_get_chat"),
+  agentClearChat: () => invoke<void>("agent_clear_chat"),
+  agentSend: (text: string, activeDocId: string | null) =>
+    invoke<AgentSendResult>("agent_send", { text, activeDocId }),
+  agentStop: (runId?: string | null) => invoke<void>("agent_stop", { runId: runId ?? null }),
+  agentResolveTool: (runId: string, callId: string, approve: boolean) =>
+    invoke<void>("agent_resolve_tool", { runId, callId, approve }),
   /** Hands an external link to the system browser (never navigates the webview). */
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   notionGetState: () => invoke<NotionState>("notion_get_state"),
@@ -648,6 +748,13 @@ export async function onStorageProgress(
 ): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<StorageProgress>("storage:progress", (event) => cb(event.payload));
+}
+
+export async function onAgentEvent(
+  cb: (event: AgentEventEnvelope) => void,
+): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<AgentEventEnvelope>("novion:agent-event", (event) => cb(event.payload));
 }
 
 export interface NotionProgress {

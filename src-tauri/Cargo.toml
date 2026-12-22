@@ -56,9 +56,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "multipart",
+    "stream",
     "native-tls",
     "rustls-tls-manual-roots",
 ] }
+futures-util = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

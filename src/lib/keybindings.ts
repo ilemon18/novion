@@ -133,6 +133,14 @@ export const KEYBINDINGS: KeyBinding[] = [
     run: () => useUi.getState().toggleSidebar(),
   },
   {
+    id: "agent.toggle",
+    shortcut: "⌘⇧A",
+    key: "a",
+    shift: true,
+    available: () => useUi.getState().features.agent,
+    run: () => useUi.getState().toggleAgent(),
+  },
+  {
     id: "settings.open",
     shortcut: "⌘,",
     key: ",",
