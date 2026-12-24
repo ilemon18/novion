@@ -98,14 +98,14 @@ export function AgentSection() {
   };
 
 
-  const openNew = () => {
+  const openNew = (item?: AgentDiscoveredProvider) => {
     setEditId(null);
     setOriginalEndpoint(null);
-    setName("");
-    setKind("openai_compatible");
-    setBaseUrl(DEFAULT_BASE.openai_compatible);
+    setName(item?.name ?? "");
+    setKind(item?.kind ?? "openai_compatible");
+    setBaseUrl(item?.baseUrl ?? DEFAULT_BASE.openai_compatible);
     setApiKey("");
-    setModel("");
+    setModel(item?.models[0] ?? "");
     setInsecure(false);
     setShowForm(true);
   };
@@ -149,7 +149,21 @@ export function AgentSection() {
   return (
     <div className="max-w-[570px]">
       <div className="flex items-center gap-3 rounded-lg border border-border/70 p-3">
-        <Bot className="size-5 shrink-0 text-brand" />
+        <Button
+          size="none"
+          className="-m-2 size-9 shrink-0 cursor-pointer text-brand"
+          disabled={!enabled}
+          aria-label={t("Open Agent")}
+          title={t("Open Agent")}
+          onClick={() => {
+            const ui = useUi.getState();
+            ui.setSettingsOpen(false);
+            ui.setFocusMode(false);
+            ui.setAgentOpen(true);
+          }}
+        >
+          <Bot aria-hidden="true" className="size-5" />
+        </Button>
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium">{t("Agent")}</div>
           <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
@@ -312,22 +326,27 @@ export function AgentSection() {
               </div>
               <div className="mt-2 divide-y divide-border/70 rounded-lg border border-border/70">
                 {found.map((item) => {
+                  const needsSetup = item.source === "cli_setup";
                   const imported = view?.providers.some((provider) => provider.source === item.candidateId);
                   return (
                     <div key={item.candidateId} className="flex items-center gap-2 px-3 py-2.5">
                       <div className="min-w-0 flex-1">
                         <div className="text-[12px] font-medium">{item.name}</div>
-                        <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
-                          {item.detail} · {item.models.length ? t("{count} models", { count: item.models.length }) : item.baseUrl}
+                        <div className="mt-0.5 break-all text-[10.5px] text-muted-foreground">
+                          {needsSetup
+                            ? t("CLI detected. Add an API key to use this provider in Novion.")
+                            : item.source === "cli"
+                              ? `${item.detail} · ${item.baseUrl} · ${item.apiKeyHint}`
+                              : <>{item.detail} · {item.models.length ? t("{count} models", { count: item.models.length }) : item.baseUrl}</>}
                         </div>
                       </div>
                       <Button
                         size="sm"
                         variant={imported ? "ghost" : "outline"}
                         disabled={imported || !!busy}
-                        onClick={() => void run(`import:${item.candidateId}`, () => api.agentImportCandidate(item.candidateId))}
+                        onClick={() => needsSetup ? openNew(item) : void run(`import:${item.candidateId}`, () => api.agentImportCandidate(item.candidateId))}
                       >
-                        {imported ? t("Added") : t("Use")}
+                        {needsSetup ? t("Configure API key") : imported ? t("Added") : t("Use")}
                       </Button>
                     </div>
                   );

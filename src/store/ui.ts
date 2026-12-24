@@ -182,7 +182,7 @@ function readSidebarOpen(): boolean {
 }
 
 function readAgentOpen(): boolean {
-  return localStorage.getItem(AGENT_OPEN_KEY) !== "0";
+  return localStorage.getItem(AGENT_OPEN_KEY) === "1";
 }
 
 function readAgentWidth(): number {

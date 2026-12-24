@@ -150,20 +150,20 @@ describe("Novion Paper theme", () => {
     expect(second.useUi.getState().features.tabs).toBe(false);
   });
 
-  it("turns the Agent panel on by default and remembers when it is disabled", async () => {
+  it("enables Agent with chat collapsed and remembers visibility independently", async () => {
     const storage = memoryStorage({
       "novion:features": JSON.stringify({ outline: true, tabs: true }),
     });
     const first = await loadUi(storage);
     expect(first.useUi.getState().features.agent).toBe(true);
-    expect(first.useUi.getState().agentOpen).toBe(true);
+    expect(first.useUi.getState().agentOpen).toBe(false);
 
     first.useUi.getState().setFeature("agent", false);
-    first.useUi.getState().setAgentOpen(false);
+    first.useUi.getState().setAgentOpen(true);
     vi.resetModules();
     const second = await import("./ui");
     expect(second.useUi.getState().features.agent).toBe(false);
-    expect(second.useUi.getState().agentOpen).toBe(false);
+    expect(second.useUi.getState().agentOpen).toBe(true);
   });
 
 });

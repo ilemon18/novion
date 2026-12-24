@@ -28,6 +28,7 @@ pub struct ProviderRecord {
     pub kind: ProviderKind,
     pub base_url: String,
     pub api_key: Option<String>,
+    pub anthropic_bearer: bool,
     pub models: Vec<String>,
     pub default_model: Option<String>,
     pub insecure_http: bool,
@@ -69,6 +70,9 @@ impl From<&ProviderRecord> for ProviderSummary {
 pub fn mask_key(key: &str) -> Option<String> {
     if key.is_empty() {
         return None;
+    }
+    if key.chars().count() <= 4 {
+        return Some("••••".into());
     }
     let tail: String = key
         .chars()
@@ -122,6 +126,7 @@ pub struct DiscoveredProvider {
 #[derive(Debug, Clone)]
 pub struct PrivateDiscovery {
     pub public: DiscoveredProvider,
+    pub anthropic_bearer: bool,
     pub api_key: Option<String>,
 }
 

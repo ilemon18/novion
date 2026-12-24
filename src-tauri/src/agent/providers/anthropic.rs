@@ -16,10 +16,15 @@ fn headers(provider: &ProviderRecord) -> AppResult<HeaderMap> {
         .as_deref()
         .filter(|value| !value.is_empty())
     {
-        headers.insert(
-            "x-api-key",
-            HeaderValue::from_str(key).map_err(|_| AppError::invalid("API Key 含有无效字符"))?,
-        );
+        let (name, value) = if provider.anthropic_bearer {
+            ("authorization", format!("Bearer {key}"))
+        } else {
+            ("x-api-key", key.to_string())
+        };
+        let mut value =
+            HeaderValue::from_str(&value).map_err(|_| AppError::invalid("API Key 含有无效字符"))?;
+        value.set_sensitive(true);
+        headers.insert(name, value);
     }
     Ok(headers)
 }
@@ -293,6 +298,21 @@ pub async fn list_models(provider: &ProviderRecord) -> AppResult<Vec<String>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bearer_and_api_key_headers_are_mutually_exclusive() {
+        let mut provider = ProviderRecord {
+            api_key: Some("test-key".into()),
+            ..Default::default()
+        };
+        let api = headers(&provider).unwrap();
+        assert_eq!(api["x-api-key"], "test-key");
+        assert!(!api.contains_key("authorization"));
+        provider.anthropic_bearer = true;
+        let bearer = headers(&provider).unwrap();
+        assert_eq!(bearer["authorization"], "Bearer test-key");
+        assert!(!bearer.contains_key("x-api-key"));
+    }
 
     #[test]
     fn response_normalizes_text_and_tool_use() {

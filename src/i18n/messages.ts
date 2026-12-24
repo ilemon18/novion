@@ -1003,6 +1003,8 @@ export const MESSAGES: Record<string, MessageRow> = {
   "Rejected": ["已拒绝", "已拒絕", "拒否済み", "Rechazado"],
   "Running": ["运行中", "執行中", "実行中", "En ejecución"],
   "Save provider": ["保存供应商", "儲存供應商", "プロバイダーを保存", "Guardar proveedor"],
+  "CLI detected. Add an API key to use this provider in Novion.": ["已检测到命令行工具。在 Novion 中使用此供应商需要另填 API 密钥。", "已偵測到命令列工具。在 Novion 中使用此供應商需要另填 API 金鑰。", "CLI を検出しました。Novion でこのプロバイダーを使うには API キーを追加してください。", "CLI detectada. Añade una clave de API para usar este proveedor en Novion."],
+  "Configure API key": ["配置 API 密钥", "設定 API 金鑰", "API キーを設定", "Configurar clave de API"],
   "Scan system": ["扫描系统", "掃描系統", "システムをスキャン", "Escanear sistema"],
   "Send message": ["发送消息", "傳送訊息", "メッセージを送信", "Enviar mensaje"],
   "Show the Agent workspace panel. Turning it off keeps your providers and local chat history.": ["显示工作区 Agent 面板。关闭后会保留供应商和本地对话历史。", "顯示工作區 Agent 面板。關閉後會保留供應商和本機對話歷史。", "ワークスペースの Agent パネルを表示します。オフにしてもプロバイダーとローカル会話履歴は保持されます。", "Muestra el panel Agent del espacio de trabajo. Desactivarlo conserva tus proveedores e historial de chat local."],

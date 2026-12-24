@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::future::join_all;
@@ -123,6 +124,7 @@ fn candidate(
             insecure_http: false,
         },
         api_key,
+        anthropic_bearer: false,
     }
 }
 
@@ -193,8 +195,148 @@ async fn probe_openai_compatible(client: &reqwest::Client, base: &str) -> Option
     (!models.is_empty()).then_some(models)
 }
 
+fn cli_dir(home: &Path, var: &str, fallback: &str) -> PathBuf {
+    nonempty(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(fallback))
+}
+
+async fn installed(home: &Path, name: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs =
+        [".volta/bin", ".local/bin", ".npm-global/bin", ".bun/bin"].map(|dir| home.join(dir));
+    for dir in dirs
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        .filter(|dir| dir.is_absolute())
+    {
+        for ext in if cfg!(windows) {
+            &[".exe", ".cmd"][..]
+        } else {
+            &[""][..]
+        } {
+            if tokio::fs::metadata(dir.join(format!("{name}{ext}")))
+                .await
+                .is_ok_and(|m| m.is_file())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+    value
+        .get(name)?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn claude(settings: &Value) -> PrivateDiscovery {
+    let env = &settings["env"];
+    let token = field(env, "ANTHROPIC_AUTH_TOKEN");
+    let key = token.or_else(|| field(env, "ANTHROPIC_API_KEY"));
+    let base = field(env, "ANTHROPIC_BASE_URL").unwrap_or("https://api.anthropic.com");
+    let valid = super::store::normalize_base_url(base, false).ok();
+    let key = valid.as_ref().and(key);
+    let mut base = valid.unwrap_or_else(|| "https://api.anthropic.com".into());
+    if !base.ends_with("/v1") {
+        base.push_str("/v1");
+    }
+    let mut models = Vec::new();
+    for model in [
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ]
+    .iter()
+    .filter_map(|name| field(env, name))
+    {
+        if !models.iter().any(|m| m == model) {
+            models.push(model.to_owned());
+        }
+    }
+    let mut item = candidate(
+        "cli:claude",
+        "Claude Code",
+        ProviderKind::Anthropic,
+        &base,
+        if key.is_some() { "cli" } else { "cli_setup" },
+        "settings.json".into(),
+        key.map(str::to_owned),
+        models,
+    );
+    item.anthropic_bearer = token.is_some() && key.is_some();
+    item
+}
+
+#[derive(Default, serde::Deserialize)]
+struct CodexConfig {
+    model: Option<String>,
+    model_provider: Option<String>,
+    openai_base_url: Option<String>,
+    profile: Option<String>,
+}
+
+// Only an explicit OpenAI API key belongs on the standard API. Never import
+// ChatGPT session tokens or reroute keys from custom Codex providers.
+fn codex(auth: &Value, config: Option<CodexConfig>) -> PrivateDiscovery {
+    let standard = config.filter(|c| {
+        c.profile.is_none()
+            && c.openai_base_url.is_none()
+            && c.model_provider.as_deref().is_none_or(|p| p == "openai")
+    });
+    let key = standard
+        .as_ref()
+        .and_then(|_| field(auth, "OPENAI_API_KEY"));
+    candidate(
+        "cli:codex",
+        "Codex",
+        ProviderKind::OpenAiCompatible,
+        "https://api.openai.com/v1",
+        if key.is_some() { "cli" } else { "cli_setup" },
+        "auth.json".into(),
+        key.map(str::to_owned),
+        standard.and_then(|c| c.model).into_iter().collect(),
+    )
+}
+
+async fn read_json(path: PathBuf) -> Value {
+    tokio::fs::read(path)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+async fn scan_cli(home: &Path, found: &mut Vec<PrivateDiscovery>) {
+    let claude_dir = cli_dir(home, "CLAUDE_CONFIG_DIR", ".claude");
+    let settings = read_json(claude_dir.join("settings.json")).await;
+    if settings.is_object() || installed(home, "claude").await {
+        found.push(claude(&settings));
+    }
+    let dir = cli_dir(home, "CODEX_HOME", ".codex");
+    let auth = read_json(dir.join("auth.json")).await;
+    let config = tokio::fs::read_to_string(dir.join("config.toml")).await;
+    if auth.is_object() || config.is_ok() || installed(home, "codex").await {
+        let parsed = match config {
+            Ok(raw) => toml::from_str(&raw).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(CodexConfig::default()),
+            Err(_) => None,
+        };
+        found.push(codex(&auth, parsed));
+    }
+}
+
 pub async fn scan() -> Vec<PrivateDiscovery> {
     let mut found = Vec::new();
+    if let Some(home) = std::env::home_dir() {
+        scan_cli(&home, &mut found).await;
+    }
     let mut seen_env = HashSet::new();
 
     for spec in ENV_PROVIDERS {
@@ -301,6 +443,46 @@ enum ProbeKind {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn claude_keeps_token_private_and_preserves_gateway_and_model() {
+        let item = claude(&json!({"env": {
+            "ANTHROPIC_BASE_URL": "https://gateway.example/v1/",
+            "ANTHROPIC_AUTH_TOKEN": "secret-token",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "test-model"
+        }}));
+        assert!(item.anthropic_bearer);
+        assert_eq!(item.public.base_url, "https://gateway.example/v1");
+        assert_eq!(item.public.models, ["test-model"]);
+        assert!(!serde_json::to_string(&item.public)
+            .unwrap()
+            .contains("secret-token"));
+        let invalid = claude(&json!({"env": {
+            "ANTHROPIC_BASE_URL": "http://remote.example", "ANTHROPIC_API_KEY": "secret"
+        }}));
+        assert!(invalid.api_key.is_none());
+        assert_eq!(invalid.public.source, "cli_setup");
+    }
+
+    #[test]
+    fn codex_distinguishes_api_keys_from_sessions_and_custom_endpoints() {
+        let auth = json!({"OPENAI_API_KEY": "test-key"});
+        let item = codex(&auth, toml::from_str("model = 'test-model'").ok());
+        assert_eq!(item.public.models, ["test-model"]);
+        assert_eq!(item.api_key.as_deref(), Some("test-key"));
+        let session = codex(
+            &json!({"tokens": {"access_token": "private"}}),
+            Some(CodexConfig::default()),
+        );
+        assert_eq!(session.public.source, "cli_setup");
+        assert!(session.api_key.is_none());
+        assert!(
+            codex(&auth, toml::from_str("model_provider = 'custom'").ok())
+                .api_key
+                .is_none()
+        );
+        assert!(codex(&auth, None).api_key.is_none());
+    }
 
     #[test]
     fn parses_known_model_response_shapes_only() {

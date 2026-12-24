@@ -190,6 +190,7 @@ export function AgentSidebar() {
   const loadView = useAgent((s) => s.loadView);
   const remote = useRemote((s) => !!s.status?.connected);
   const width = useUi((s) => s.agentWidth);
+  const tabsEnabled = useUi((s) => s.features.tabs);
   const close = useUi((s) => s.setAgentOpen);
   const askConfirm = useUi((s) => s.askConfirm);
   const openSettings = useUi((s) => s.setSettingsOpen);
@@ -272,7 +273,12 @@ export function AgentSidebar() {
       aria-label={t("Agent")}
     >
       <AgentResizer width={width} />
-      <div className="flex h-[42px] shrink-0 items-center gap-1.5 border-b border-border/70 px-3">
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-1.5 border-b border-border/70 px-3",
+          tabsEnabled ? "h-9" : "h-[42px]",
+        )}
+      >
         <Bot className="size-4 shrink-0 text-brand" strokeWidth={1.9} />
         <span className="shrink-0 text-[12.5px] font-medium">{t("Agent")}</span>
         <select
@@ -428,15 +434,15 @@ export function AgentRail() {
   const t = useT();
   const open = useUi((s) => s.setAgentOpen);
   return (
-    <div className="flex w-9 shrink-0 flex-col items-center border-l border-border/70 bg-background pt-2">
+    <div className="w-10 shrink-0 border-l border-border/70 bg-background">
       <button
         type="button"
         onClick={() => open(true)}
         aria-label={t("Open Agent")}
         title={t("Open Agent")}
-        className="flex size-7 items-center justify-center rounded-md text-brand hover:bg-accent"
+        className="relative z-30 flex h-11 w-full cursor-pointer items-center justify-center rounded-md text-brand hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <Bot className="size-4.5" strokeWidth={1.9} />
+        <Bot aria-hidden="true" className="size-5" strokeWidth={1.9} />
       </button>
     </div>
   );

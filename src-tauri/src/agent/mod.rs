@@ -88,7 +88,10 @@ pub async fn agent_scan_providers(
     let public = found.iter().map(|item| item.public.clone()).collect();
     let mut map = state.inner.discoveries.lock().await;
     map.clear();
-    for item in found {
+    for item in found
+        .into_iter()
+        .filter(|item| item.public.source != "cli_setup")
+    {
         map.insert(item.public.candidate_id.clone(), item);
     }
     Ok(public)
@@ -119,6 +122,7 @@ pub async fn agent_import_candidate(
             existing.base_url = private.public.base_url.clone();
             existing.kind = private.public.kind;
             existing.api_key = private.api_key.clone();
+            existing.anthropic_bearer = private.anthropic_bearer;
             if !private.public.models.is_empty() {
                 existing.models = private.public.models.clone();
                 if existing
@@ -149,6 +153,7 @@ pub async fn agent_import_candidate(
         kind: private.public.kind,
         base_url: private.public.base_url.clone(),
         api_key: private.api_key,
+        anthropic_bearer: private.anthropic_bearer,
         models: private.public.models.clone(),
         default_model: private.public.models.first().cloned(),
         insecure_http: private.public.insecure_http,
@@ -196,6 +201,7 @@ pub async fn agent_save_provider(
             // Never forward an existing secret to a newly entered endpoint. A
             // replacement key must be supplied explicitly for the new host.
             record.api_key = None;
+            record.anthropic_bearer = false;
         }
         record.insecure_http = input.insecure_http;
         record.default_model = input
@@ -204,6 +210,7 @@ pub async fn agent_save_provider(
             .filter(|value| !value.trim().is_empty());
         if let Some(key) = input.api_key.filter(|value| !value.trim().is_empty()) {
             record.api_key = Some(key.trim().to_string());
+            record.anthropic_bearer = false;
         }
         index
     } else {
@@ -220,6 +227,7 @@ pub async fn agent_save_provider(
             default_model: input.default_model.filter(|value| !value.trim().is_empty()),
             insecure_http: input.insecure_http,
             source: "manual".to_string(),
+            anthropic_bearer: false,
         });
         config.providers.len() - 1
     };
