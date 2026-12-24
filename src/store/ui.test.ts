@@ -32,7 +32,6 @@ async function loadUi(storage: Storage) {
 let root: ReturnType<typeof browserRoot>;
 
 beforeEach(() => {
-  vi.resetModules();
   root = browserRoot();
   vi.stubGlobal("document", { documentElement: root });
 });
@@ -71,6 +70,7 @@ describe("Novion Paper theme", () => {
     const storage = memoryStorage();
     const { applyTheme } = await loadUi(storage);
 
+    root.dataset.palette = "catppuccin";
     applyTheme("light");
     expect(root.dataset.palette).toBeUndefined();
     expect(root.classList.toggle).toHaveBeenLastCalledWith("dark", false);
@@ -80,16 +80,6 @@ describe("Novion Paper theme", () => {
     expect(root.dataset.palette).toBeUndefined();
     expect(root.classList.toggle).toHaveBeenLastCalledWith("dark", true);
     expect(root.style.colorScheme).toBe("dark");
-  });
-
-  it("clears a data-palette attribute left by an older build", async () => {
-    const storage = memoryStorage();
-    const { applyTheme } = await loadUi(storage);
-
-    root.dataset.palette = "catppuccin";
-    applyTheme("light");
-
-    expect(root.dataset.palette).toBeUndefined();
   });
 
   it("reads and persists the expanded reading fonts", async () => {

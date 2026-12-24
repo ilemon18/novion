@@ -15,6 +15,9 @@
     "release:version": "node scripts/set-version.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "check:rust": "cargo check --tests --manifest-path src-tauri/Cargo.toml -j 4",
+    "test:rust": "cargo test --lib --manifest-path src-tauri/Cargo.toml -j 4",
+    "verify": "pnpm check:i18n && pnpm test && pnpm build && pnpm test:rust",
     "check:i18n": "node scripts/check-i18n.mjs"
   },
   "dependencies": {

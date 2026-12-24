@@ -151,7 +151,11 @@ jobs:
         shell: bash
         run: node scripts/set-version.mjs "${{ needs.version.outputs.value }}"
 
-      - run: pnpm test
+      # Both bundles must succeed before publishing. Run the shared Node suite
+      # once, keeping it off the two-architecture macOS build path.
+      - name: Test frontend
+        if: runner.os == 'Windows'
+        run: pnpm test
 
       # Secrets are not usable in `if:` expressions, so probe them here and let
       # later steps branch on this step's outputs.

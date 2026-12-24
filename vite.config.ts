@@ -1,5 +1,6 @@
+import { availableParallelism } from "node:os";
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -9,6 +10,11 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },
+  },
+  test: {
+    pool: "vmThreads",
+    minWorkers: 1,
+    maxWorkers: Math.min(3, availableParallelism()),
   },
   clearScreen: false,
   server: {

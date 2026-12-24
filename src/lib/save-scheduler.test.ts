@@ -24,6 +24,10 @@ describe("save queue release", () => {
 
   it("writes a snapshot scheduled during an in-flight write right after it", async () => {
     const order: string[] = [];
+    let startWrite!: () => void;
+    const started = new Promise<void>((resolve) => {
+      startWrite = resolve;
+    });
     let openGate: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       openGate = resolve;
@@ -31,10 +35,11 @@ describe("save queue release", () => {
 
     saveQueue.schedule("drain-latest", async () => {
       order.push("first");
+      startWrite();
       await gate;
     });
     const flushing = saveQueue.flush("drain-latest");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await started;
 
     saveQueue.schedule("drain-latest", async () => {
       order.push("second");
@@ -43,30 +48,6 @@ describe("save queue release", () => {
     await flushing;
 
     expect(order).toEqual(["first", "second"]);
-    expect(saveQueue.hasPending()).toBe(false);
-  });
-
-  it("does not strand a pending write when flush runs during a write", async () => {
-    let calls = 0;
-    let openGate: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      openGate = resolve;
-    });
-
-    saveQueue.schedule("flush-during-write", async () => {
-      calls += 1;
-      await gate;
-    });
-    const flushing = saveQueue.flush("flush-during-write");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    saveQueue.schedule("flush-during-write", async () => {
-      calls += 1;
-    });
-    openGate();
-    await flushing;
-
-    expect(calls).toBe(2);
     expect(saveQueue.hasPending()).toBe(false);
   });
 

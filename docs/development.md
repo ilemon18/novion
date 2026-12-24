@@ -97,7 +97,7 @@ stopped.
 Run the MCP unit tests:
 
 ```bash
-cargo test --manifest-path src-tauri/Cargo.toml mcp::tests
+pnpm test:rust mcp::tests
 ```
 
 Manual check: run `pnpm app:dev`, open **Settings → MCP**, and start the server.
@@ -132,7 +132,7 @@ wrappers reject with `remote_unsupported`.
 Defaults are port `39262` and protocol version `1`. Run the sharing unit tests:
 
 ```bash
-cargo test --manifest-path src-tauri/Cargo.toml remote::
+pnpm test:rust remote::
 ```
 
 Two-machine smoke test:
@@ -169,15 +169,25 @@ config directory (`sharing.json`, `remote.json`, and `remote-identity/`).
 
 ## Tests
 
-Run the checks locally (there is no GitHub Actions CI workflow):
+Run `pnpm verify` before tagging a release. It runs the translation check,
+frontend tests, production frontend build and Rust library tests in sequence.
+The release workflow runs the shared frontend suite once on Windows and
+requires both desktop builds to succeed before publishing. Rust tests run locally.
+
+For quicker iteration, run just the relevant check. The Rust scripts cap Cargo
+at four concurrent build jobs. The first test run rebuilds dependencies with
+optimisation disabled. Debug bundles and release builds keep their own profiles.
 
 ```bash
-pnpm test          # vitest
+pnpm test          # Vitest, e.g. pnpm test src/lib/save-scheduler.test.ts
 pnpm build         # TypeScript type-check + Vite production build
 pnpm check:i18n    # every t() string has a translation row
+pnpm check:rust    # check test code without linking
+pnpm test:rust     # library tests, e.g. pnpm test:rust docs::tests
+
+# Additional formatting and lint checks
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -D warnings
-cargo test --lib --manifest-path src-tauri/Cargo.toml
 ```
 
 ## Tech stack

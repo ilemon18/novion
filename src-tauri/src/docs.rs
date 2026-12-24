@@ -744,8 +744,6 @@ pub async fn duplicate_doc<R: Runtime>(
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
     use std::time::Duration;
 
     fn temp_paths() -> Paths {
@@ -839,13 +837,12 @@ mod tests {
         assert!(stamp_conflict(100, Some(10), (102, 10)));
     }
 
-    /// Rewrites the current document file without touching its body.
+    /// Use a different title length so the stamp changes even on coarse filesystems.
     async fn rewrite_title(paths: &Paths, id: &str, title: &str) {
         let file = paths.doc_file(id).unwrap();
         let mut doc: DocFile =
             serde_json::from_slice(&tokio::fs::read(&file).await.unwrap()).unwrap();
         doc.title = title.to_string();
-        tokio::time::sleep(Duration::from_millis(5)).await;
         write_json_atomic(&file, &doc).await.unwrap();
     }
 
@@ -900,7 +897,6 @@ mod tests {
         let mut external: DocFile =
             serde_json::from_slice(&tokio::fs::read(&file).await.unwrap()).unwrap();
         external.content = body("written elsewhere");
-        tokio::time::sleep(Duration::from_millis(5)).await;
         write_json_atomic(&file, &external).await.unwrap();
 
         let mut next = request("d_a", "Mine", body("my newer body"));
@@ -955,27 +951,15 @@ mod tests {
     #[tokio::test]
     async fn document_locks_serialise_writers_for_the_same_id() {
         let paths = temp_paths();
-        paths.ensure_dirs().await.unwrap();
         let guard = lock_doc(&paths, "d_a").await;
+        let other = Paths::new(paths.root.clone());
+        let mut waiter = std::pin::pin!(lock_doc(&other, "d_a"));
+        assert!(futures_util::poll!(waiter.as_mut()).is_pending());
 
-        let entered = Arc::new(AtomicBool::new(false));
-        let flag = entered.clone();
-        let root = paths.root.clone();
-        let waiter = tokio::spawn(async move {
-            let paths = Paths::new(root);
-            let _guard = lock_doc(&paths, "d_a").await;
-            flag.store(true, Ordering::SeqCst);
-        });
-
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        assert!(!entered.load(Ordering::SeqCst));
         drop(guard);
-        tokio::time::timeout(Duration::from_secs(2), waiter)
+        let _next = tokio::time::timeout(Duration::from_secs(2), waiter)
             .await
-            .unwrap()
             .unwrap();
-        assert!(entered.load(Ordering::SeqCst));
-        let _ = tokio::fs::remove_dir_all(&paths.root).await;
     }
 
     #[tokio::test]

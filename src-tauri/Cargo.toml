@@ -8,7 +8,14 @@ rust-version = "1.92"
 
 [lib]
 name = "novion_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop entry point only links the Rust library.
+crate-type = ["rlib"]
+
+[[bin]]
+name = "novion"
+path = "src/main.rs"
+# main only calls novion_lib::run(). All tests live in the library.
+test = false
 
 [build-dependencies]
 # 2.8 links the Windows app manifest (Common-Controls v6) into every target,
@@ -85,18 +92,11 @@ lto = false
 [profile.dev.package."*"]
 opt-level = 3
 
-# `cargo test` compiles this crate twice (the `--test` harness plus the lib), so
-# the `dev` profile above is a poor fit for it: `opt-level = 2` with 16 codegen
-# units turned a one-line change into a ~3 minute wait. Tests never ship, so give
-# them the cheapest settings that still exercise real behaviour: no optimisation
-# of our own crate, maximum codegen parallelism, and no DWARF payload.
-# Dependencies keep `opt-level = 3` so the tests run at a realistic speed.
+# Don't inherit the debug bundle's optimisation cost in the test harness.
 [profile.test]
-incremental = true
 opt-level = 0
 debug = 0
-codegen-units = 256
-lto = false
+codegen-units = 64
 
 [profile.test.package."*"]
-opt-level = 3
+opt-level = 0
