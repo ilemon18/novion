@@ -78,7 +78,7 @@ export interface WorkspaceState {
   rememberSection: (key: keyof SessionMemory["sections"], open: boolean) => void;
   createDoc: (parentId: string | null, tabAfterId?: string | null) => Promise<string | null>;
   createFolder: (parentId: string | null) => Promise<void>;
-  rename: (id: string, name: string) => Promise<void>;
+  rename: (id: string, name: string, strict?: boolean) => Promise<void>;
   remove: (id: string) => Promise<void>;
   setCompleted: (id: string, completed: boolean) => Promise<void>;
   setPinned: (id: string, pinned: boolean) => Promise<void>;
@@ -329,9 +329,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       // connected from Sharing settings. Hydrate it before the first workspace
       // call so the typed API routes every workspace operation correctly.
       await api.remoteGetState();
-      // no language on purpose: the first-run welcome note is English, not a
-      // translation of whatever interface language this profile uses
-      const [root, ws] = await Promise.all([api.root(), api.ensure()]);
+      const [root, ws] = await Promise.all([api.root(), api.ensure(useUi.getState().locale)]);
       const { nodes, children } = indexWorkspace(ws, {});
       // the scene from the last run: which document was open and where the
       // sidebar was scrolled to (the folded folders have their own memory)
@@ -518,7 +516,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
 
-  rename: async (id, name) => {
+  rename: async (id, name, strict) => {
+    if (strict && !get().nodes[id]) throw new Error("Missing document");
     const node = get().nodes[id];
     if (!node) return;
     const clean = name.trim() || (node.kind === "doc" ? "Untitled" : "New folder");
@@ -536,6 +535,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     } catch (err) {
       set((s) => ({ nodes: { ...s.nodes, [id]: node } }));
       await reportTreeError(err, set);
+      if (strict) throw err;
     }
   },
 
@@ -730,11 +730,13 @@ useWorkspace.subscribe((state, prev) => {
   if (state.selectedId === prev.selectedId || !state.ready) return;
   const node = state.selectedId ? state.nodes[state.selectedId] : undefined;
   if (node?.kind !== "doc" || state.memory.docId === node.id) return;
-  useWorkspace.setState({ memory: { ...state.memory, docId: node.id } });
+  const recent = [node.id, ...(state.memory.recent ?? []).filter(id => id !== node.id)].slice(0, 12);
+  useWorkspace.setState({ memory: { ...state.memory, docId: node.id, recent } });
 });
 
 useWorkspace.subscribe((state, prev) => {
   if (!state.ready || !state.rootPath) return;
+  if (prev.rootPath && state.rootPath !== prev.rootPath) writeSession(localStorage, prev.rootPath, prev.memory);
   if (state.memory === prev.memory && state.selectedId === prev.selectedId) return;
   if (sessionTimer !== null) clearTimeout(sessionTimer);
   sessionTimer = setTimeout(flushSession, SESSION_WRITE_MS);

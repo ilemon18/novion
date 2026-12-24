@@ -1,10 +1,14 @@
+import { RecoveryDialog } from "@/components/RecoveryDialog";
+import { HistoryButtons } from "@/components/HistoryButtons";
+import { isImeKey } from "@/lib/use-ime-safe-input";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Info, PanelLeft, TriangleAlert, X } from "lucide-react";
 import { Sidebar } from "@/components/sidebar/Sidebar";
 import { AgentRail, AgentSidebar } from "@/components/agent/AgentSidebar";
 import { EmptyState } from "@/components/EmptyState";
+import { UnsavedDialog } from "@/components/UnsavedDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RemoteBadge } from "@/components/RemoteBadge";
 import { StorageUnavailable } from "@/components/StorageUnavailable";
@@ -28,7 +32,7 @@ import { formatShortcut, isWindows } from "@/lib/platform";
 import { isTypingTarget, matchBinding } from "@/lib/keybindings";
 import { closeActiveTab } from "@/lib/tab-actions";
 import { api, errorMessage } from "@/lib/tauri";
-import { saveQueue } from "@/lib/save-scheduler";
+import { saveQueue, transitionActive, withSavedWorkspace } from "@/lib/save-scheduler";
 import { t, useT } from "@/i18n";
 
 // the editor (tiptap) is a separate chunk; the shell paints first
@@ -50,7 +54,6 @@ export default function App() {
   );
   const error = useWorkspace((s) => s.error);
   const setError = useWorkspace((s) => s.setError);
-  const createDoc = useWorkspace((s) => s.createDoc);
   const theme = useUi((s) => s.theme);
   const historyEnabled = useUi((s) => s.features.history);
   const tabsEnabled = useUi((s) => s.features.tabs);
@@ -178,6 +181,7 @@ export default function App() {
   // every application shortcut comes from one registry (see lib/keybindings.ts)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (transitionActive() || isImeKey(event)) return;
       const binding = matchBinding(event);
       if (!binding) return;
       // a shortcut that has nothing to act on must not swallow the keystroke
@@ -187,8 +191,13 @@ export default function App() {
       event.preventDefault();
       binding.run();
     };
+    const flush = () => { void saveQueue.flushAll().catch(() => setUnsaved(true)); };
+    window.addEventListener("novion:flush", flush);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("novion:flush", flush);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
 
   /**
@@ -202,6 +211,7 @@ export default function App() {
     let stamp = 0;
     const tick = async () => {
       try {
+        if (transitionActive() || !rootPath) return;
         const next = await api.workspaceStamp();
         if (!alive) return;
         if (stamp === 0) {
@@ -211,7 +221,7 @@ export default function App() {
         if (next === stamp) return;
         stamp = next;
         const ws = await api.ensure();
-        if (alive) useWorkspace.getState().apply(ws);
+        if (alive && !transitionActive() && rootPath === useWorkspace.getState().rootPath) useWorkspace.getState().apply(ws);
       } catch {
         /* a transient read failure just waits for the next tick */
       }
@@ -221,7 +231,7 @@ export default function App() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [rootPath]);
 
   /**
    * Dropping `.md` / `.json` files anywhere imports them into the folder that is
@@ -242,7 +252,7 @@ export default function App() {
       if (!files.length) return; // images: leave them to the editor
       event.preventDefault();
       event.stopPropagation();
-      void importDroppedFiles(files);
+      if (!transitionActive()) void importDroppedFiles(files).catch(err => notify(errorMessage(err), { tone: "error" }));
     };
 
     window.addEventListener("dragover", onDragOver);
@@ -253,9 +263,12 @@ export default function App() {
     };
   }, []);
 
-  // a boolean selector: the shell only re-renders when the answer flips, not
-  // on every workspace write
-  const hasDocs = useWorkspace((s) => Object.keys(s.nodes).length > 0);
+  const [unsaved, setUnsaved] = useState(false);
+  useEffect(() => {
+    const warn = () => notify(t("Draft recovery storage unavailable"), { tone: "error" });
+    window.addEventListener("novion:draft-error", warn);
+    return () => window.removeEventListener("novion:draft-error", warn);
+  }, [notify]);
 
   // Flush pending autosaves before the window disappears. If a write cannot
   // finish, keep the window open so the user can retry instead of losing the
@@ -265,18 +278,14 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     void getCurrentWindow()
       .onCloseRequested(async (event) => {
+        if (transitionActive()) return event.preventDefault();
         if (!saveQueue.hasPending()) return;
         event.preventDefault();
         try {
-          await Promise.race([
-            saveQueue.flushAll(),
-            new Promise((_, reject) =>
-              window.setTimeout(() => reject(new Error("save flush timed out")), 2000),
-            ),
-          ]);
-          await getCurrentWindow().destroy();
+          await withSavedWorkspace(() => getCurrentWindow().destroy(), 2000);
         } catch (err) {
-          notify(errorMessage(err), { tone: "error", timeout: 7000 });
+          if (saveQueue.hasPending()) setUnsaved(true);
+          else notify(errorMessage(err), { tone: "error", timeout: 7000 });
         }
       })
       .then((stop) => {
@@ -310,7 +319,7 @@ export default function App() {
               close/zoom controls (invisible, and clicking it closed the window). */}
           {!sidebarOpen && !focusMode && (
             <div
-              className={cn("absolute top-[7px] z-40", isWindows ? "left-2" : "left-[84px]")}
+              className={cn("absolute top-[7px] z-40 flex items-center", isWindows ? "left-2" : "left-[84px]")}
               data-no-window-drag
             >
               <Tooltip>
@@ -327,6 +336,7 @@ export default function App() {
                 </TooltipTrigger>
                 <TooltipContent side="bottom">{t("Expand sidebar")} {formatShortcut("⌘⇧\\")}</TooltipContent>
               </Tooltip>
+              {!selectedDocId && <HistoryButtons />}
             </div>
           )}
           {fatal ? (
@@ -346,7 +356,7 @@ export default function App() {
                 </div>
               }
             >
-              <DocTabHost docId={selectedDocId} hasDocs={hasDocs} />
+              <DocTabHost docId={selectedDocId} />
             </Suspense>
           ) : selectedDocId ? (
             <Suspense
@@ -360,12 +370,7 @@ export default function App() {
               <DocView key={`${selectedDocId}:${rootPath}`} docId={selectedDocId} />
             </Suspense>
           ) : (
-            <EmptyState
-              hasDocs={hasDocs}
-              onCreate={() => {
-                void createDoc(null);
-              }}
-            />
+            <EmptyState />
           )}
         </main>
 
@@ -374,6 +379,8 @@ export default function App() {
         )}
 
         <ConfirmDialog />
+        {ready && rootPath && !fatal && <RecoveryDialog key={rootPath} root={rootPath} />}
+        {unsaved && <UnsavedDialog onClose={() => setUnsaved(false)} />}
         <SearchDialog />
         <QuickSwitcher />
         {commandOpen && (

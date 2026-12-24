@@ -80,7 +80,7 @@ export function useImeSafeInput({
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       // 229 = the IME is still composing (Safari/WebKit reports it this way)
-      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (isImeKey(event.nativeEvent)) return;
 
       if (event.key === "Enter") {
         event.preventDefault();
@@ -114,4 +114,8 @@ export function useImeSafeInput({
     handleKeyDown,
     handleBlur,
   };
+}
+
+export function isImeKey(event: Pick<KeyboardEvent, "isComposing" | "keyCode">) {
+  return event.isComposing || event.keyCode === 229;
 }

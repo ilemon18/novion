@@ -702,7 +702,7 @@ impl NovionMcp {
         &self,
         Parameters(args): Parameters<SearchNotesArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let hits = crate::search::search_docs(self.app.clone(), args.query)
+        let hits = crate::search::search_docs(self.app.clone(), args.query, None, None)
             .await
             .map_err(mcp_error)?;
         json_result(hits)

@@ -17,14 +17,12 @@ const MAX_LIVE_EDITORS = 3;
 
 export default function DocTabHost({
   docId,
-  hasDocs,
 }: {
   docId: string | null;
-  hasDocs: boolean;
 }) {
   const rootPath = useWorkspace((s) => s.rootPath);
   const nodes = useWorkspace((s) => s.nodes);
-  const createDoc = useWorkspace((s) => s.createDoc);
+  const selected = useWorkspace(s => s.selectedId);
   const ids = useTabs((s) => s.ids);
   const focusMode = useUi((s) => s.focusMode);
 
@@ -55,10 +53,10 @@ export default function DocTabHost({
   // the last surviving tab instead of a blank page. An intentionally empty tab
   // list stays empty.
   useEffect(() => {
-    if (docId || visibleIds.length === 0) return;
+    if (selected || docId || visibleIds.length === 0) return;
     const fallback = visibleIds[visibleIds.length - 1];
     if (fallback) useWorkspace.getState().select(fallback);
-  }, [docId, visibleIds]);
+  }, [docId, selected, visibleIds]);
 
   const [recent, setRecent] = useState<string[]>([]);
   useEffect(() => {
@@ -80,7 +78,7 @@ export default function DocTabHost({
     return live;
   }, [docId, recent, visibleIds]);
 
-  const empty = !docId && visibleIds.length === 0;
+  const empty = !docId;
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
@@ -104,14 +102,7 @@ export default function DocTabHost({
             </div>
           );
         })}
-        {empty && (
-          <EmptyState
-            hasDocs={hasDocs}
-            onCreate={() => {
-              void createDoc(null);
-            }}
-          />
-        )}
+        {empty && <EmptyState />}
       </div>
     </div>
   );

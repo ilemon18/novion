@@ -152,8 +152,8 @@ export const useUpdate = create<UpdateStore>((set, get) => ({
     if (status !== "ready") return;
     set({ status: "installing", error: null });
     // the app quits right after this: never drop the last edit
-    await saveQueue.flushAll();
     try {
+      await saveQueue.flushAll();
       const outcome = await api.updateInstall(info?.latest ?? "");
       set({ installedTo: outcome.installedTo });
       if (outcome.mode === "manual") {

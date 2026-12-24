@@ -52,6 +52,7 @@ export async function importMarkdownFolder(): Promise<void> {
   try {
     const source = await api.pickImportFolder();
     if (!source) return; // cancelled
+    await saveQueue.flushAll();
     const ui = useUi.getState();
     ui.notify(t("Importing Markdown…"), { timeout: 0 });
     const stats = await api.importMarkdown(source, parentForSelection());

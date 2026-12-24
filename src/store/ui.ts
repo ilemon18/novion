@@ -11,6 +11,7 @@ export type SettingsSection =
   | "sharing"
   | "mcp"
   | "notion"
+  | "maintenance"
   | "about";
 
 /** Built-in typefaces; the whole interface and the document both use them. */
@@ -226,6 +227,7 @@ function readSettingsSection(): SettingsSection {
     v === "sharing" ||
     v === "mcp" ||
     v === "notion" ||
+    v === "maintenance" ||
     v === "about"
     ? v
     : "general";

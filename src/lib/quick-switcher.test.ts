@@ -88,3 +88,8 @@ describe("rankQuick", () => {
     expect(rankQuick(nodes, "rdmp").map((row) => row.id)).toEqual(["d_a"]);
   });
 });
+
+it("ranks visited notes before applying the result limit", () => {
+  const nodes = { a: node("a", "A", { updatedAt: 50 }), b: node("b", "B") };
+  expect(rankQuick(nodes, "", 1, ["b"])[0].id).toBe("b");
+});

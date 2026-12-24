@@ -12,10 +12,10 @@ import { cn } from "@/lib/utils";
 export function docActionClass(active?: boolean) {
   return cn(
     "flex size-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-100",
-    "focus-visible:ring-2 focus-visible:ring-ring/40",
+    "focus-visible:ring-2 focus-visible:ring-ring/65",
     active
       ? "bg-accent text-brand"
-      : "text-muted-foreground/60 hover:bg-accent hover:text-brand",
+      : "text-muted-foreground/85 hover:bg-accent hover:text-brand",
   );
 }
 

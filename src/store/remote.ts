@@ -1,6 +1,8 @@
+import { withSavedWorkspace, transitionActive, saveQueue } from "@/lib/save-scheduler";
 import { create } from "zustand";
 import {
   api,
+  setRemoteSession,
   errorMessage,
   type RemoteHost,
   type RemoteStatus,
@@ -99,19 +101,25 @@ export const useRemote = create<RemoteStore>((set, get) => ({
     }
     set({ busy: true, error: null });
     try {
-      const status = await api.remoteConnect({
-        host: host.address,
-        port: host.port,
-        code: code.trim() || null,
-        caPem: host.caPem,
-        fingerprint: host.fingerprint,
+      return await withSavedWorkspace(async () => {
+        const status = await api.remoteConnect({
+          host: host.address,
+          port: host.port,
+          code: code.trim() || null,
+          caPem: host.caPem,
+          fingerprint: host.fingerprint,
+        });
+        try {
+          await adoptRemote(status);
+        } catch (err) {
+          await api.remoteDisconnect();
+          throw err;
+        }
+        set({ status, busy: false });
+        return true;
       });
-      await adoptRemote(status);
-      set({ status, busy: false });
-      return true;
     } catch (err) {
-      const status = await api.remoteDisconnect().catch(() => null);
-      set({ status, busy: false, error: errorMessage(err) });
+      set({ busy: false, error: errorMessage(err) });
       return false;
     }
   },
@@ -123,17 +131,23 @@ export const useRemote = create<RemoteStore>((set, get) => ({
     }
     set({ busy: true, error: null });
     try {
-      const status = await api.remoteConnect({
-        host,
-        port,
-        code: code.trim() || null,
+      return await withSavedWorkspace(async () => {
+        const status = await api.remoteConnect({
+          host,
+          port,
+          code: code.trim() || null,
+        });
+        try {
+          await adoptRemote(status);
+        } catch (err) {
+          await api.remoteDisconnect();
+          throw err;
+        }
+        set({ status, busy: false });
+        return true;
       });
-      await adoptRemote(status);
-      set({ status, busy: false });
-      return true;
     } catch (err) {
-      const status = await api.remoteDisconnect().catch(() => null);
-      set({ status, busy: false, error: errorMessage(err) });
+      set({ busy: false, error: errorMessage(err) });
       return false;
     }
   },
@@ -145,13 +159,19 @@ export const useRemote = create<RemoteStore>((set, get) => ({
     }
     set({ busy: true, error: null });
     try {
-      const status = await api.remoteConnectSaved();
-      await adoptRemote(status);
-      set({ status, busy: false });
-      return true;
+      return await withSavedWorkspace(async () => {
+        const status = await api.remoteConnectSaved();
+        try {
+          await adoptRemote(status);
+        } catch (err) {
+          await api.remoteDisconnect();
+          throw err;
+        }
+        set({ status, busy: false });
+        return true;
+      });
     } catch (err) {
-      const status = await api.remoteDisconnect().catch(() => null);
-      set({ status, busy: false, error: errorMessage(err) });
+      set({ busy: false, error: errorMessage(err) });
       return false;
     }
   },
@@ -159,9 +179,11 @@ export const useRemote = create<RemoteStore>((set, get) => ({
   disconnect: async () => {
     set({ busy: true, error: null });
     try {
-      const status = await api.remoteDisconnect();
-      set({ status, busy: false });
-      await adoptLocal();
+      return await withSavedWorkspace(async () => {
+        const status = await api.remoteDisconnect();
+        set({ status, busy: false });
+        await adoptLocal();
+      });
     } catch (err) {
       set({ busy: false, error: errorMessage(err) });
     }
@@ -170,25 +192,40 @@ export const useRemote = create<RemoteStore>((set, get) => ({
   forget: async () => {
     set({ busy: true, error: null });
     try {
-      const status = await api.remoteForget();
-      set({ status, busy: false });
-      await adoptLocal();
+      return await withSavedWorkspace(async () => {
+        const status = await api.remoteForget();
+        set({ status, busy: false });
+        await adoptLocal();
+      });
     } catch (err) {
       set({ busy: false, error: errorMessage(err) });
     }
   },
 
   ping: async () => {
-    const wasConnected = !!get().status?.connected;
-    if (!wasConnected) return;
+    const previous = get().status;
+    if (!previous?.connected || transitionActive()) return;
     try {
       const status = await api.remotePing();
+      if (transitionActive() || get().status !== previous) return;
+      if (status.connected) setRemoteSession(status);
+      if (!status.connected) {
+        if (saveQueue.hasPending()) {
+          const error = status.error ?? t("Remote connection needs attention");
+          set({ status: { ...previous, error }, error, lastSyncAt: null });
+          return;
+        }
+        await withSavedWorkspace(async () => {
+          setRemoteSession(null);
+          await adoptLocal();
+        });
+      }
       set({
         status,
         error: status.error ?? null,
         lastSyncAt: status.connected ? Date.now() : null,
       });
-      if (!status.connected) await adoptLocal();
+
     } catch (err) {
       set({ error: errorMessage(err) });
     }

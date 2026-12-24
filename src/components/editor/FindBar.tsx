@@ -1,3 +1,4 @@
+import { isImeKey } from "@/lib/use-ime-safe-input";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor as TiptapEditor } from "@tiptap/react";
 import { ChevronDown, ChevronUp, Replace, X } from "lucide-react";
@@ -150,7 +151,7 @@ export function FindBar({ editor, onClose, initialQuery = "" }: Props) {
   };
 
   return (
-    <div className="anim-menu absolute right-5 top-2 z-40 flex flex-col gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 shadow-popover">
+    <div className="anim-menu absolute right-2 top-2 z-40 flex max-w-[calc(100%-1rem)] flex-col gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 shadow-popover">
       <div className="flex items-center gap-1">
         <input
           ref={inputRef}
@@ -159,6 +160,7 @@ export function FindBar({ editor, onClose, initialQuery = "" }: Props) {
           onCompositionStart={field.handleCompositionStart}
           onCompositionEnd={field.handleCompositionEnd}
           onKeyDown={(e) => {
+            if (isImeKey(e.nativeEvent)) return;
             field.handleKeyDown(e);
             if (e.key === "Enter") {
               e.preventDefault();
@@ -228,6 +230,7 @@ export function FindBar({ editor, onClose, initialQuery = "" }: Props) {
             onCompositionStart={replacement.handleCompositionStart}
             onCompositionEnd={replacement.handleCompositionEnd}
             onKeyDown={(e) => {
+              if (isImeKey(e.nativeEvent)) return;
               replacement.handleKeyDown(e);
               if (e.key === "Enter") {
                 e.preventDefault();

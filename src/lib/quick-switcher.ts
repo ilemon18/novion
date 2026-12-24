@@ -64,6 +64,7 @@ export function rankQuick(
   nodes: Record<string, TreeNode>,
   query: string,
   limit = 24,
+  recent: string[] = [],
 ): QuickRow[] {
   const rows: (QuickRow & { score: number })[] = [];
   for (const node of Object.values(nodes)) {
@@ -79,6 +80,9 @@ export function rankQuick(
       score,
     });
   }
-  rows.sort((a, b) => a.score - b.score || b.updatedAt - a.updatedAt);
+  const ranks = new Map(recent.map((id, index) => [id, index]));
+  rows.sort((a, b) => a.score - b.score ||
+    (ranks.get(a.id) ?? recent.length) - (ranks.get(b.id) ?? recent.length) ||
+    b.updatedAt - a.updatedAt);
   return rows.slice(0, limit).map(({ score: _score, ...row }) => row);
 }

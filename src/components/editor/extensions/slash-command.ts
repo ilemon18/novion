@@ -1,3 +1,4 @@
+import { isImeKey } from "@/lib/use-ime-safe-input";
 import { Extension } from "@tiptap/react";
 import Suggestion, { type SuggestionOptions } from "@tiptap/suggestion";
 import { PluginKey } from "@tiptap/pm/state";
@@ -53,6 +54,7 @@ export const SlashCommand = Extension.create({
           useSlash.getState().show(p.items, anchorOf(p), (item) => p.command(item));
         },
         onKeyDown: ({ event }) => {
+          if (isImeKey(event)) return false;
           const store = useSlash.getState();
           if (!store.open) return false;
           const count = store.items.length;

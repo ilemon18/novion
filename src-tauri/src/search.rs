@@ -621,14 +621,46 @@ fn breadcrumb(index: &HashMap<&str, &crate::models::Node>, id: &str) -> String {
     names.join(" / ").to_lowercase()
 }
 
+fn within_folder<'a>(
+    mut parent: Option<&'a str>,
+    folder: &str,
+    lookup: impl Fn(&str) -> Option<&'a str>,
+) -> bool {
+    for _ in 0..128 {
+        let Some(id) = parent else { break };
+        if id == folder {
+            return true;
+        }
+        parent = lookup(id);
+    }
+    false
+}
+
+#[test]
+fn scope_before_limit_uses_ids_even_for_identically_named_folders() {
+    let hits: Vec<_> = (0..50)
+        .filter(|i| {
+            let parent = if *i < 48 { "other" } else { "child" };
+            within_folder(Some(parent), "target", |id| (id == "child").then_some("target"))
+        })
+        .take(40)
+        .collect();
+    assert_eq!(hits, vec![48, 49]);
+}
+
 #[tauri::command]
 pub async fn search_docs<R: Runtime>(
     app: AppHandle<R>,
     query: String,
+    folder_id: Option<String>,
+    titles_only: Option<bool>,
 ) -> AppResult<Vec<SearchHit>> {
     let paths = Paths::new(workspace_root(&app)?);
     let ws = workspace::load_shared(&paths).await?;
-    let q = parse_query(query.trim());
+    let mut q = parse_query(query.trim());
+    if titles_only.unwrap_or(false) {
+        q.title_terms.append(&mut q.terms);
+    }
     let query_lower = query.trim().to_lowercase();
 
     // one parent index for the whole query: folder filters no longer scan the
@@ -655,6 +687,13 @@ pub async fn search_docs<R: Runtime>(
     let live: HashSet<String> = docs.iter().map(|node| node.id.clone()).collect();
     let mut updates: Vec<(String, u64, u64, Arc<str>, Arc<str>)> = Vec::new();
     for node in docs {
+        if let Some(folder) = &folder_id {
+            if !within_folder(node.parent_id.as_deref(), folder, |id| {
+                index.get(id).and_then(|n| n.parent_id.as_deref())
+            }) {
+                continue;
+            }
+        }
         let id = node.id.as_str().to_string();
         // folder filters are answered from the tree alone: no need to read the
         // body of a document that is not in the requested folder

@@ -1,3 +1,4 @@
+import { canGo, canReopen, go, reopen } from "@/store/navigation";
 import { useUi } from "@/store/ui";
 import { useWorkspace } from "@/store/workspace";
 import { parentForNewNode } from "@/lib/tree-targets";
@@ -38,6 +39,9 @@ export function isTypingTarget(): boolean {
 }
 
 export const KEYBINDINGS: KeyBinding[] = [
+  { id: "history.back", shortcut: "⌘[", key: "[", skipWhileTyping: true, available: () => canGo("back"), run: () => go("back") },
+  { id: "history.forward", shortcut: "⌘]", key: "]", skipWhileTyping: true, available: () => canGo("forward"), run: () => go("forward") },
+  { id: "tabs.reopen", shortcut: "⌘⇧T", key: "t", shift: true, available: canReopen, run: reopen },
   // ------------------------------------------------------------ 编辑 / 历史
   {
     id: "workspace.undo",

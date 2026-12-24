@@ -473,6 +473,10 @@ export function setRemoteSession(status: RemoteStatus | null): void {
   rootCache = null;
 }
 
+export function matchesWorkspaceRoute(root: string) {
+  return remoteSession ? remoteSession.rootPath === root : !/^https?:/.test(root);
+}
+
 export function isRemoteSession(): boolean {
   return remoteSession !== null;
 }
@@ -505,7 +509,8 @@ export const api = {
   restoreNode: (id: string) => workspaceInvoke<Workspace>("restore_node", { id }),
   purgeNode: (id: string) => workspaceInvoke<Workspace>("purge_node", { id }),
   emptyTrash: () => workspaceInvoke<Workspace>("empty_trash"),
-  searchDocs: (query: string) => workspaceInvoke<SearchHit[]>("search_docs", { query }),
+  searchDocs: (query: string, folderId?: string, titlesOnly = false) =>
+    workspaceInvoke<SearchHit[]>("search_docs", { query, folderId, titlesOnly }),
   getStorageState: () => invoke<StorageState>("get_storage_state"),
   setStorage: (target: StorageKind, mode: SwitchMode) => {
     if (remoteSession) return Promise.reject(remoteUnsupported());
@@ -683,7 +688,8 @@ export const api = {
   },
   remotePing: async () => {
     const status = await invoke<RemoteStatus>("remote_ping");
-    setRemoteSession(status);
+    // A failed ping must never redirect outstanding writes to local storage.
+    // The store checks the session identity before applying this result.
     return status;
   },
   mcpGetStatus: () => invoke<McpStatus>("mcp_get_status"),
@@ -850,6 +856,7 @@ export function errorCode(err: unknown): string | null {
 }
 
 export function errorMessage(err: unknown): string {
+  if (err instanceof Error && err.message === "Unsaved changes") return t("Unsaved changes");
   if (!err) return t("Unknown error");
   if (typeof err === "string") return err;
   if (typeof err === "object" && err !== null) {

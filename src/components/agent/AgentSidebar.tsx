@@ -1,3 +1,4 @@
+import { isImeKey } from "@/lib/use-ime-safe-input";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
@@ -266,7 +267,7 @@ export function AgentSidebar() {
 
   return (
     <aside
-      className="relative z-30 flex h-full shrink-0 flex-col border-l border-border/70 bg-background"
+      className="relative z-30 flex h-full max-w-[35vw] shrink-0 flex-col border-l border-border/70 bg-background max-[1040px]:absolute max-[1040px]:right-0 max-[1040px]:z-40 max-[1040px]:max-w-[90vw] max-[1040px]:shadow-dialog"
       style={{ width }}
       aria-label={t("Agent")}
     >
@@ -380,6 +381,7 @@ export function AgentSidebar() {
                 value={text}
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={(event) => {
+                  if (isImeKey(event.nativeEvent)) return;
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
                     submit();

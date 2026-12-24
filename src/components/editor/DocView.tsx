@@ -1,3 +1,5 @@
+import { useReadingPosition } from "./use-reading-position";
+import { HistoryButtons } from "../HistoryButtons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Editor as TiptapEditor } from "@tiptap/react";
 import {
@@ -12,8 +14,8 @@ import {
   PinOff,
   RotateCcw,
 } from "lucide-react";
-import { api, errorCode, errorMessage, type Backlink } from "@/lib/tauri";
-import { saveQueue } from "@/lib/save-scheduler";
+import { api, matchesWorkspaceRoute, errorCode, errorMessage, type Backlink } from "@/lib/tauri";
+import { saveQueue, documentKey } from "@/lib/save-scheduler";
 import { clearActiveEditor, setActiveEditor } from "@/lib/editor-registry";
 import { emitDocSaved, onDocChanged } from "./doc-events";
 import { decideExternalChange, sameBody } from "@/lib/external-change";
@@ -58,7 +60,7 @@ function isDeleted(err: unknown): boolean {
 type Banner =
   | { kind: "conflict" }
   | { kind: "external" }
-  | { kind: "deleted" }
+  | { kind: "deleted" | "unavailable" }
   | null;
 
 /** Surfaces that own their own click/focus handling. A blank-page click must
@@ -179,6 +181,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const featuresRev = useUi((s) => s.featuresRev);
   const outlineVisible = features.outline && outlineOpen;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const sidebarOpen = useUi(s => s.sidebarOpen);
+  useReadingPosition(scrollRef, editor, active, rootPath, docId);
   /** the body block: blank clicks at or below this point focus the editor */
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -187,7 +191,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   rootRef.current = rootPath;
   const titleInputRef = useRef<HTMLTextAreaElement>(null);
   const editorRef = useRef<TiptapEditor | null>(null);
-  const renameTimer = useRef<number | null>(null);
+
   /** number of rename writes on the wire (the timer has already fired) */
   const renameInFlightRef = useRef(0);
   /** last content the editor handed over, for "keep mine" after a conflict */
@@ -197,7 +201,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     mtimeMs: 0,
     len: 0,
   });
-  const docKey = `doc:${docId}`;
+  const docKey = documentKey(rootPath, docId);
+  const titleKey = docKey + ":title";
 
   /**
    * The page around the editor is part of the document too: clicking below the
@@ -253,7 +258,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   useEffect(() => {
     if (lastFeaturesRev.current === featuresRev) return;
     lastFeaturesRev.current = featuresRev;
-    void saveQueue.flush(docKey).finally(() => {
+    void saveQueue.flush(docKey).then(() => {
+      if (saveQueue.details(docKey).draft) return;
       // TipTap must tear itself down while its DOM is still attached. Letting
       // React remove the container first makes ProseMirror call
       // `parentNode.removeChild()` on an already-detached node, which WebKit
@@ -279,8 +285,12 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       // Keep the latest buffer even while a deleted/corrupt banner is showing:
       // "Save as new note" must save what the user just typed.
       snapshotRef.current = snapshot;
-      if (blockedRef.current || conflictRef.current) return;
+      if (blockedRef.current || conflictRef.current) {
+        saveQueue.pause(docKey, snapshot);
+        return;
+      }
       saveQueue.schedule(docKey, async () => {
+        if (!matchesWorkspaceRoute(rootPath) || rootPath !== useWorkspace.getState().rootPath) throw new Error("Workspace changed");
         // Read these at flush time, not at schedule time: a rename or an
         // earlier save may have moved the file during the debounce window.
         const base = stampRef.current;
@@ -306,22 +316,22 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         } catch (err) {
           if (isDeleted(err)) {
             blockedRef.current = true;
-            saveQueue.cancel(docKey);
+            saveQueue.pause(docKey, snapshotRef.current);
             setBanner({ kind: "deleted" });
           } else if (errorCode(err) === "doc_corrupt") {
             blockedRef.current = true;
-            saveQueue.cancel(docKey);
-            setLoadError(errorMessage(err));
+            saveQueue.pause(docKey, snapshotRef.current);
+            setBanner({ kind: "unavailable" });
           } else if (isConflict(err)) {
             conflictRef.current = true;
-            saveQueue.cancel(docKey);
+            saveQueue.pause(docKey, snapshotRef.current);
             setBanner({ kind: "conflict" });
           }
           throw err;
         }
-      });
+      }, snapshot);
     },
-    [docId, docKey],
+    [docId, docKey, rootPath],
   );
 
   /**
@@ -332,7 +342,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const refreshStamp = useCallback(async () => {
     try {
       const stamp = await api.docStamp(docId);
-      if (stamp.exists) {
+      if (stamp.exists && (!stampRef.current.digest || stamp.digest === stampRef.current.digest)) {
         stampRef.current = {
           mtimeMs: stamp.mtimeMs,
           len: stamp.len,
@@ -354,7 +364,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       if (blockedRef.current) return;
       renameInFlightRef.current += 1;
       try {
-        await rename(docId, value);
+        await rename(docId, value, true);
         await refreshStamp();
       } finally {
         renameInFlightRef.current -= 1;
@@ -364,11 +374,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   );
 
   const flushRename = useCallback(() => {
-    if (renameTimer.current === null) return;
-    clearTimeout(renameTimer.current);
-    renameTimer.current = null;
-    void commitRename(titleRef.current);
-  }, [commitRename]);
+    void saveQueue.flush(titleKey);
+  }, [titleKey]);
 
   /** Reloads the body from disk, discarding the editor's in-memory copy. */
   const reloadFromDisk = useCallback(() => {
@@ -388,7 +395,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   useEffect(
     () =>
       onDocChanged((changedId) => {
-        if (changedId === docId) reloadFromDisk();
+        if (changedId === docId && !saveQueue.details(docKey).draft) reloadFromDisk();
       }),
     [docId, reloadFromDisk],
   );
@@ -412,16 +419,32 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         };
         setBanner(null);
         const wsNode = useWorkspace.getState().nodes[docId];
-        const name = wsNode?.name ?? doc.title ?? "";
+        const name = (saveQueue.details(titleKey).draft as string | undefined) ?? wsNode?.name ?? doc.title ?? "";
         titleRef.current = name;
         setTitle(name);
-        setLoaded({ docId, content: absolutizeContent(doc.content ?? EMPTY_DOC, rootPath) });
+        const draft = saveQueue.details(docKey).draft;
+        if (draft) {
+          snapshotRef.current = draft;
+          conflictRef.current = true;
+          saveQueue.pause(docKey, draft);
+          setBanner({ kind: "conflict" });
+        }
+        setLoaded({ docId, content: draft ? serializeContent(draft) : absolutizeContent(doc.content ?? EMPTY_DOC, rootPath) });
         // No auto-focus here: a freshly created note is named in the sidebar
         // (see `requestRename` in the workspace store). Grabbing the title on
         // mount used to fight that inline field — it only won when the click
         // had landed on the document body, which read as "sometimes it works".
       } catch (err) {
         if (!alive) return;
+        const retained = saveQueue.details(docKey).draft;
+        if (retained) {
+          blockedRef.current = true;
+          snapshotRef.current = retained;
+          setBanner({ kind: "unavailable" });
+          saveQueue.pause(docKey, retained);
+          setLoaded({ docId, content: serializeContent(retained) });
+          return;
+        }
         blockedRef.current = true;
         setLoaded(null);
         setLoadError(errorMessage(err));
@@ -432,7 +455,9 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       // A node removed from the tree (deleted on another device) must not have
       // its pending body written back as an orphan file.
       if (!useWorkspace.getState().nodes[docId]) {
-        saveQueue.cancel(docKey);
+        const draft = saveQueue.details(docKey).draft;
+        if (draft) saveQueue.pause(docKey, draft);
+        else saveQueue.cancel(docKey);
       } else {
         // persist the outgoing document before it loses the editor; `release`
         // keeps a newer view of the same doc from losing its queued write
@@ -441,11 +466,11 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     };
   }, [docId, docKey, rootPath, revision]);
 
-  useEffect(() => () => flushRename(), [flushRename]);
+  useEffect(() => () => { void saveQueue.release(titleKey); }, [titleKey]);
 
   // sidebar renames should reach an open document
   useEffect(() => {
-    if (document.activeElement === titleInputRef.current) return;
+    if (saveQueue.details(titleKey).draft !== undefined || document.activeElement === titleInputRef.current) return;
     if (nodeName !== titleRef.current) {
       titleRef.current = nodeName;
       setTitle(nodeName);
@@ -453,10 +478,10 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   }, [nodeName]);
 
   useEffect(() => {
-    const onBlur = () => void saveQueue.flush(docKey);
+    const onBlur = () => { flushRename(); void saveQueue.flush(docKey); };
     window.addEventListener("blur", onBlur);
     return () => window.removeEventListener("blur", onBlur);
-  }, [docKey]);
+  }, [docKey, flushRename]);
 
   /**
    * Watches the file for changes made outside this editor — another Mac through
@@ -474,7 +499,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         if (!stamp.exists) {
           if (stampRef.current.mtimeMs > 0) {
             blockedRef.current = true;
-            saveQueue.cancel(docKey);
+            if (saveQueue.details(docKey).draft) saveQueue.pause(docKey, snapshotRef.current);
             setBanner({ kind: "deleted" });
           }
           return;
@@ -513,7 +538,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
           shared: sharedMode,
           saveStatus: saveQueue.status(docKey),
           titleEditing: document.activeElement === titleInputRef.current,
-          renamePending: renameTimer.current !== null || renameInFlightRef.current > 0,
+          renamePending: saveQueue.details(titleKey).draft !== undefined || renameInFlightRef.current > 0,
         });
         if (action === "reload") {
           reloadFromDisk();
@@ -572,25 +597,28 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   }, [active, docId, loaded?.docId, revision]);
 
   const onTitleChange = (value: string) => {
-    if (blockedRef.current) return;
+    if (blockedRef.current || titleRef.current === value) return;
     setTitle(value);
     titleRef.current = value;
-    if (renameTimer.current !== null) clearTimeout(renameTimer.current);
-    renameTimer.current = window.setTimeout(() => {
-      renameTimer.current = null;
-      void commitRename(value);
-    }, 450);
+    saveQueue.schedule(titleKey, async () => {
+      if (!matchesWorkspaceRoute(rootPath) || rootPath !== useWorkspace.getState().rootPath || blockedRef.current) throw new Error("Workspace changed");
+      await commitRename(value);
+    }, value);
   };
 
   const keepMine = useCallback(async () => {
     const snapshot = snapshotRef.current;
+    if (snapshot) {
+      conflictRef.current = true;
+      saveQueue.pause(docKey, snapshot);
+    }
     setBanner(null);
-    saveQueue.cancel(docKey);
     if (!snapshot) {
       reloadFromDisk();
       return;
     }
     try {
+      if (!matchesWorkspaceRoute(rootPath) || rootPath !== useWorkspace.getState().rootPath) throw new Error("Workspace changed");
       const saved = await api.saveDoc(
         docId,
         titleRef.current.trim() || "Untitled",
@@ -600,6 +628,13 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         undefined,
         true,
       );
+      // A second edit during the forced write still belongs to the user.
+      const latest = saveQueue.details(docKey).draft;
+      if (latest && latest !== snapshot) {
+        setBanner({ kind: "conflict" });
+        return;
+      }
+      saveQueue.cancel(docKey);
       conflictRef.current = false;
       stampRef.current = {
         mtimeMs: saved.mtimeMs,
@@ -614,7 +649,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         setBanner({ kind: "deleted" });
       } else if (errorCode(err) === "doc_corrupt") {
         blockedRef.current = true;
-        setLoadError(errorMessage(err));
+        setBanner({ kind: "unavailable" });
       } else {
         // The banner was cleared optimistically; put it back unless the save
         // actually resolved the conflict, otherwise autosave stays paused with
@@ -624,12 +659,15 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       }
       setError(errorMessage(err));
     }
-  }, [docId, docKey, notify, reloadFromDisk, setError]);
+  }, [docId, docKey, rootPath, titleKey, notify, reloadFromDisk, setError, t]);
 
   const keepBoth = useCallback(async () => {
     const snapshot = snapshotRef.current;
+    if (snapshot) {
+      conflictRef.current = true;
+      saveQueue.pause(docKey, snapshot);
+    }
     setBanner(null);
-    saveQueue.cancel(docKey);
     if (!snapshot) {
       if (useWorkspace.getState().nodes[docId] && !blockedRef.current) reloadFromDisk();
       else useWorkspace.getState().closeDoc(docId);
@@ -637,13 +675,21 @@ export default function DocView({ docId, active = true }: { docId: string; activ
     }
     try {
       const suffix = `（${t("(local copy)")}）`;
-      const name = (titleRef.current.trim() || "Untitled").slice(0, 150);
+      const originalTitle = titleRef.current;
+      const name = (originalTitle.trim() || "Untitled").slice(0, 150);
+      if (!matchesWorkspaceRoute(rootPath) || rootPath !== useWorkspace.getState().rootPath) throw new Error("Workspace changed");
       const res = await api.duplicateDoc(
         docId,
         `${name}${suffix}`,
         relativizeContent(serializeContent(snapshot), rootRef.current),
       );
       useWorkspace.getState().apply(res.workspace);
+      if (saveQueue.details(docKey).draft !== snapshot || titleRef.current !== originalTitle) {
+        setBanner({ kind: "conflict" });
+        return;
+      }
+      saveQueue.cancel(docKey);
+      saveQueue.cancel(titleKey);
       conflictRef.current = false;
       notify(
         t("Local edits saved as “{name}”", { name: `${name}${t("(local copy)")}` }),
@@ -661,7 +707,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       }
       setError(errorMessage(err));
     }
-  }, [docId, docKey, notify, reloadFromDisk, setError]);
+  }, [docId, docKey, rootPath, titleKey, notify, reloadFromDisk, setError, t]);
 
   if (!node) return null;
 
@@ -707,6 +753,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-[11.5px] text-muted-foreground"
             data-no-window-drag
           >
+            {!sidebarOpen && <div className="ml-24"><HistoryButtons /></div>}
             <span className="shrink-0 opacity-80">Novion</span>
             {crumbs.map((crumb) => (
               <span key={crumb.id} className="flex min-w-0 items-center gap-1">
@@ -747,7 +794,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             <div className="flex shrink-0 items-center gap-3">
               <RemoteBadge />
               <UpdateButton />
-              <SaveIndicator saveKey={docKey} />
+              <SaveIndicator saveKey={docKey} onCopy={() => void keepBoth()} />
             </div>
           )}
         </div>
@@ -775,8 +822,9 @@ export default function DocView({ docId, active = true }: { docId: string; activ
           <div className="min-h-full w-full" onMouseDown={focusFromBlank}>
             <div
               className={cn(
-                "mx-auto w-full px-8 pb-[18vh]",
-                focusMode ? "max-w-[720px] pt-8" : "max-w-[860px] pt-[42px]",
+                "mx-auto w-full px-[clamp(16px,3vw,36px)] pb-[18vh]",
+                focusMode ? "max-w-[720px] pt-12" : "max-w-[860px] pt-[46px]",
+                active && findOpen && "pt-24",
               )}
             >
               {(trashed || completed) && (
@@ -805,6 +853,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                   <div className="text-[12.5px] font-medium">
                     {banner.kind === "conflict"
                       ? t("The file on disk was changed on another device")
+                      : banner.kind === "unavailable" ? t("Unable to read the original note")
                       : banner.kind === "deleted"
                         ? t("This note was deleted on another device")
                         : t("The file on disk has been updated")}
@@ -812,6 +861,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                   <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
                     {banner.kind === "conflict"
                       ? t("Autosave is paused. Choose which version to keep.")
+                      : banner.kind === "unavailable" ? t("Unsaved changes")
                       : banner.kind === "deleted"
                         ? t(
                             "Autosave is paused so the note is not recreated. Save your edits as a new note or discard them.",
@@ -831,7 +881,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                           {t("Use the version on disk")}
                         </Button>
                       </>
-                    ) : banner.kind === "deleted" ? (
+                    ) : banner.kind === "deleted" || banner.kind === "unavailable" ? (
                       <>
                         <Button size="sm" variant="default" onClick={() => void keepBoth()}>
                           {t("Save as new note")}
@@ -839,7 +889,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => useWorkspace.getState().closeDoc(docId)}
+                          onClick={() => { saveQueue.cancel(docKey); saveQueue.cancel(titleKey); useWorkspace.getState().closeDoc(docId); }}
                         >
                           {t("Discard")}
                         </Button>
@@ -862,8 +912,8 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                 </div>
               )}
 
-              <div className="mb-2.5 flex items-center justify-end gap-1 text-[11.5px] text-muted-foreground">
-                <div className="flex shrink-0 items-center gap-1">
+              <div className="mb-3 flex items-center justify-end gap-1 text-[11.5px] text-muted-foreground">
+                <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
                   {!trashed && (
                     <Tooltip>
                       <TooltipTrigger asChild>

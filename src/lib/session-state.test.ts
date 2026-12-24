@@ -86,3 +86,11 @@ describe("session memory", () => {
     expect(() => writeSession(store, "/one", EMPTY_SESSION)).not.toThrow();
   });
 });
+
+it("keeps recent notes bounded and scoped to the workspace", () => {
+  const store = fakeStore();
+  const recent = Array.from({ length: 20 }, (_, index) => String(index));
+  writeSession(store, "/one", memory({ recent }));
+  expect(readSession(store, "/one").recent).toEqual(recent.slice(0, 12));
+  expect(readSession(store, "/two").recent).toBeUndefined();
+});

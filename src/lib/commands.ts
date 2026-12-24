@@ -1,3 +1,5 @@
+import { journal } from "./draft-journal";
+import { canGo, canReopen, go, reopen } from "@/store/navigation";
 import {
   ArrowDown,
   ArrowLeft,
@@ -153,6 +155,14 @@ function stepDoc(delta: number) {
 }
 
 export const COMMANDS: Command[] = [
+  {
+    id: "draft.recover", title: "Recover drafts", group: "doc", icon: History,
+    available: () => !!journal?.hasDraft(useWorkspace.getState().rootPath),
+    run: () => window.dispatchEvent(new Event("novion:recover")),
+  },
+  { id: "history.back", title: "Back", group: "view", icon: ArrowLeft, available: () => canGo("back"), run: () => go("back") },
+  { id: "history.forward", title: "Forward", group: "view", icon: ArrowRight, available: () => canGo("forward"), run: () => go("forward") },
+  { id: "tabs.reopen", title: "Reopen closed tab", group: "view", icon: History, available: canReopen, run: reopen },
   // ------------------------------------------------------------- document
   {
     id: "workspace.undo",

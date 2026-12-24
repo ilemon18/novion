@@ -1,3 +1,5 @@
+import { moveSelection } from "@/lib/list-navigation";
+import { isImeKey } from "@/lib/use-ime-safe-input";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -21,6 +23,9 @@ import { useUi } from "@/store/ui";
  * query) because `available()` depends on the current selection; that is a few
  * dozen cheap store reads, far below anything worth memoising across renders.
  */
+// The palette unmounts on close. Keep only command IDs for this application session.
+let recentIds: string[] = [];
+
 export function CommandPalette() {
   const t = useT();
   const locale = useUi((s) => s.locale);
@@ -31,7 +36,7 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const items = useMemo(() => {
+  const matches = useMemo(() => {
     if (!open) return [];
     return filterCommands(availableCommands(), query);
     // the locale is read through `t()` inside `filterCommands`, so re-run the
@@ -47,9 +52,14 @@ export function CommandPalette() {
     return () => cancelAnimationFrame(raf);
   }, [open]);
 
-  useEffect(() => {
-    setActive((current) => (current < items.length ? current : 0));
-  }, [items.length]);
+  const latest = recentIds.flatMap(id => matches.filter(item => item.id === id));
+  const grouped = query.trim()
+    ? [{ label: "", commands: matches }]
+    : [{ label: t("Recently used"), commands: latest }, ...COMMAND_GROUPS.map(group => ({
+        label: t(COMMAND_GROUP_LABELS[group]),
+        commands: matches.filter(item => item.group === group && !latest.includes(item)),
+      }))].filter(section => section.commands.length);
+  const items = grouped.flatMap(section => section.commands);
 
   useEffect(() => {
     if (!open) return;
@@ -59,15 +69,11 @@ export function CommandPalette() {
 
   const run = (command: Command | undefined) => {
     if (!command) return;
+    recentIds = [command.id, ...recentIds.filter(id => id !== command.id)].slice(0, 4);
     setOpen(false);
     // let the dialog finish closing before a command opens another dialog
     requestAnimationFrame(() => command.run());
   };
-
-  const grouped = COMMAND_GROUPS.map((group) => ({
-    group,
-    commands: items.filter((item) => item.group === group),
-  })).filter((entry) => entry.commands.length > 0);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -75,12 +81,13 @@ export function CommandPalette() {
         align="top"
         className="w-[min(560px,calc(100vw-32px))] overflow-hidden p-0"
         onKeyDown={(event) => {
+          if (isImeKey(event.nativeEvent) || event.target !== inputRef.current) return;
           if (event.key === "ArrowDown") {
             event.preventDefault();
-            setActive((i) => (items.length ? (i + 1) % items.length : 0));
+            setActive(i => moveSelection(i, 1, items.length));
           } else if (event.key === "ArrowUp") {
             event.preventDefault();
-            setActive((i) => (items.length ? (i - 1 + items.length) % items.length : 0));
+            setActive(i => moveSelection(i, -1, items.length));
           } else if (event.key === "Enter") {
             event.preventDefault();
             run(items[active]);
@@ -100,7 +107,7 @@ export function CommandPalette() {
             }}
             placeholder={t("Search for a command…")}
             spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none placeholder:text-muted-foreground/60"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none placeholder:text-muted-foreground/80"
           />
         </div>
 
@@ -110,11 +117,11 @@ export function CommandPalette() {
               {t("No matching commands")}
             </div>
           )}
-          {grouped.map(({ group, commands }) => (
-            <div key={group} className="mb-1 last:mb-0">
-              <div className="px-2 pb-1 pt-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground/80">
-                {t(COMMAND_GROUP_LABELS[group])}
-              </div>
+          {grouped.map(({ label, commands }) => (
+            <div key={label} className="mb-1 last:mb-0">
+              {label && <div className="px-2 pb-1 pt-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground/80">
+                {label}
+              </div>}
               {commands.map((command) => {
                 const index = items.indexOf(command);
                 const Icon = command.icon;
@@ -133,7 +140,7 @@ export function CommandPalette() {
                     className={cn(
                       "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-75",
                       index === active
-                        ? "bg-accent text-accent-foreground"
+                        ? "bg-brand-soft text-foreground"
                         : "text-foreground",
                     )}
                   >
@@ -157,6 +164,9 @@ export function CommandPalette() {
               })}
             </div>
           ))}
+        </div>
+        <div className="border-t border-border/70 px-4 py-2 text-xs text-muted-foreground">
+          ↑↓ {t("Select")}　↵ {t("Open")}　esc {t("Close")}
         </div>
       </DialogContent>
     </Dialog>

@@ -1,50 +1,83 @@
 import { useEffect, useState } from "react";
 import { saveQueue, type SaveStatus } from "@/lib/save-scheduler";
-import { cn } from "@/lib/utils";
+import { useWorkspace } from "@/store/workspace";
 import { useT } from "@/i18n";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 
-const LABEL: Record<SaveStatus, string> = {
-  idle: "",
-  dirty: "Editing…",
-  saving: "Saving…",
-  saved: "Saved",
-  error: "Save failed",
-};
+const priority: SaveStatus[] = ["conflict", "error", "retrying", "saving", "dirty", "saved", "idle"];
 
-export function SaveIndicator({ saveKey }: { saveKey: string }) {
-  const t = useT();
-  const [status, setStatus] = useState<SaveStatus>(() => saveQueue.status(saveKey));
+function statusFor(key: string) {
+  const states = [saveQueue.status(key), saveQueue.status(key + ":title")];
+  return priority.find(s => states.includes(s)) ?? "idle";
+}
 
+function useStatus(key: string) {
+  const [status, set] = useState(() => statusFor(key));
   useEffect(() => {
-    setStatus(saveQueue.status(saveKey));
-    const unsubscribe = saveQueue.subscribe((key, s) => {
-      if (key === saveKey) setStatus(s);
+    set(statusFor(key));
+    const off = saveQueue.subscribe(k => {
+      if (k === key || k === key + ":title") set(statusFor(key));
     });
-    return () => {
-      unsubscribe();
-    };
-  }, [saveKey]);
+    return () => { off(); };
+  }, [key]);
+  return status;
+}
 
-  const label = LABEL[status];
-  if (!label) return null;
+export function SaveWarning({ saveKey }: { saveKey: string }) {
+  const status = useStatus(saveKey);
+  const t = useT();
+  return priority.indexOf(status) < 3
+    ? <span className="size-2 shrink-0 rounded-full bg-destructive" title={t("Unsaved changes")} />
+    : null;
+}
+
+export function SaveIndicator({ saveKey, onCopy }: { saveKey: string; onCopy: () => void }) {
+  const t = useT();
+  const status = useStatus(saveKey);
+  const [open, setOpen] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const root = useWorkspace(s => s.rootPath);
+  const problem = priority.indexOf(status) < 3;
+  useEffect(() => {
+    setVisible(status === "saved");
+    const timer = setTimeout(() => setVisible(status === "saving"), status === "saving" ? 400 : 1800);
+    return () => clearTimeout(timer);
+  }, [status]);
+  const body = saveQueue.details(saveKey);
+  const title = saveQueue.details(saveKey + ":title");
+  const time = Math.max(body.savedAt ?? 0, title.savedAt ?? 0);
+  const label = status === "conflict" ? t("Unsaved changes") : status === "retrying"
+    ? t("Retrying save…") : status === "error" ? t("Save failed") :
+    status === "saving" ? t("Saving…") : status === "dirty" ? t("Editing…") : t("Saved");
+  if (!open && !problem && !time && !visible) return null;
   return (
-    <div
-      className={cn(
-        "pointer-events-none flex select-none items-center gap-1.5 text-[11.5px] tabular-nums transition-opacity duration-200",
-        status === "error" ? "text-destructive opacity-100" : "text-muted-foreground",
-        status === "saved" ? "opacity-70" : "opacity-90",
-      )}
-    >
-      <span
-        className={cn(
-          "size-1.5 rounded-full",
-          status === "error" && "bg-destructive",
-          status === "saving" && "animate-pulse bg-brand",
-          status === "dirty" && "bg-muted-foreground/40",
-          status === "saved" && "bg-brand",
-        )}
-      />
-      {t(label)}
-    </div>
+    <>
+      <button data-no-window-drag title={label} onClick={() => setOpen(true)}
+        className="pointer-events-auto flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-brand">
+        <span className={problem ? "size-2 rounded-full bg-destructive" : "size-1.5 rounded-full bg-muted-foreground/60"} />
+        <span className={problem ? "text-destructive" : visible
+          ? "max-w-36 overflow-hidden whitespace-nowrap opacity-100"
+          : "max-w-0 overflow-hidden whitespace-nowrap opacity-0 motion-safe:transition-all motion-safe:duration-300"}>{label}</span>
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogTitle>{label}</DialogTitle>
+          <div className="my-4 space-y-2 break-all text-sm text-muted-foreground selectable">
+            <p>{root}</p>
+            {!!time && <p>{t("Saved")} · {new Date(time).toLocaleString()}</p>}
+            {problem && <p className="text-destructive">{body.reason ?? title.reason}</p>}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{t("Close")}</Button>
+            {problem && !!body.draft && <Button size="sm" onClick={() => { setOpen(false); onCopy(); }}>{t("Save as new note")}</Button>}
+            {problem && status !== "conflict" && <Button size="sm" variant="accent" onClick={() => {
+              void saveQueue.flush(saveKey + ":title");
+              void saveQueue.flush(saveKey);
+            }}>{t("Retry")}</Button>}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

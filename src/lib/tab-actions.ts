@@ -1,4 +1,4 @@
-import { saveQueue } from "@/lib/save-scheduler";
+import { saveQueue, documentKey } from "@/lib/save-scheduler";
 import { neighborId } from "@/lib/tabs-state";
 import { useTabs } from "@/store/tabs";
 import { useUi } from "@/store/ui";
@@ -13,7 +13,9 @@ function activeDocId(): string | null {
 function flushTab(id: string): void {
   // Closing or evicting a view must never discard a debounced edit. The
   // scheduler is keyed per document, so unrelated tabs are untouched.
-  void saveQueue.flush(`doc:${id}`);
+  const key = documentKey(useWorkspace.getState().rootPath, id);
+  void saveQueue.flush(key);
+  void saveQueue.flush(key + ":title");
 }
 
 export function tabsEnabled(): boolean {

@@ -1,7 +1,10 @@
+import { HistoryButtons } from "../HistoryButtons";
+import { RecentNotes } from "../EmptyState";
 import {
   ChevronsDownUp,
   ChevronsUpDown,
   FolderPlus,
+  LocateFixed,
   PanelLeftClose,
   Plus,
   Search,
@@ -24,6 +27,8 @@ export function Sidebar() {
   // only booleans are subscribed here: the header must not re-render every time
   // the tree changes, and the handlers read the store through `getState()`
   const everythingOpen = useWorkspace((s) => allFoldersExpanded(s.nodes, s.expanded));
+  const selected = useWorkspace(s => s.selectedId);
+  const destination = useWorkspace(s => s.nodes[parentForNewNode(s.nodes, s.selectedId) ?? ""]?.name);
   const createDoc = useWorkspace((s) => s.createDoc);
   const createFolder = useWorkspace((s) => s.createFolder);
   const expandAll = useWorkspace((s) => s.expandAll);
@@ -52,10 +57,10 @@ export function Sidebar() {
 
   return (
     <aside
-      className="relative flex h-full shrink-0 flex-col border-r border-border"
+      className="relative flex h-full max-w-[34vw] shrink-0 flex-col border-r border-border"
       style={{ width, background: "var(--sidebar)" }}
     >
-      <div className="h-9 shrink-0" data-tauri-drag-region />
+      <div className="flex h-9 shrink-0 items-center justify-end px-2" data-tauri-drag-region><HistoryButtons /></div>
 
       <div className="flex items-center gap-1 px-3 pb-1.5">
         <img
@@ -81,7 +86,7 @@ export function Sidebar() {
               <Plus className="size-4" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>{t("New document")} {formatShortcut("⌘N")}</TooltipContent>
+          <TooltipContent>{t("New document")} · {destination || "Novion"}　{formatShortcut("⌘N")}</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -136,7 +141,7 @@ export function Sidebar() {
       <div className="px-2 pb-1.5">
         <button
           onClick={() => setSearchOpen(true)}
-          className="flex h-7 w-full items-center gap-1.5 rounded-md border border-border/80 bg-background/60 px-2 text-[13.5px] text-muted-foreground transition-colors hover:border-brand/40 hover:bg-background hover:text-foreground/80"
+          className="flex h-8 w-full items-center gap-1.5 rounded-md border border-border/80 bg-background/60 px-2 text-[13.5px] text-muted-foreground transition-colors hover:border-brand/40 hover:bg-background hover:text-foreground/80"
           aria-label={t("Search")}
         >
           <Search className="size-4 shrink-0 opacity-80" />
@@ -145,6 +150,7 @@ export function Sidebar() {
         </button>
       </div>
 
+      <RecentNotes compact />
       <TreeList />
 
       <div className="shrink-0 border-t border-border/70 pt-1">
@@ -166,6 +172,10 @@ export function Sidebar() {
           </TooltipTrigger>
           <TooltipContent>{t("Settings")}</TooltipContent>
         </Tooltip>
+        {selected && <Button size="iconSm" title={t("Locate in sidebar")} aria-label={t("Locate in sidebar")}
+          onClick={() => useWorkspace.getState().focusFolder(selected)}>
+          <LocateFixed className="size-4" />
+        </Button>}
         <StorageIndicator />
       </div>
 

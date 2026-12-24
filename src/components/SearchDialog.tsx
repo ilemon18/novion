@@ -1,3 +1,5 @@
+import { moveSelection } from "@/lib/list-navigation";
+import { isImeKey } from "@/lib/use-ime-safe-input";
 import {
   useCallback,
   useEffect,
@@ -68,12 +70,10 @@ function breadcrumbOf(nodes: Record<string, TreeNode>, id: string): string {
 
 function FilterChip({
   active,
-  disabled,
   onClick,
   children,
 }: {
   active: boolean;
-  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -81,14 +81,13 @@ function FilterChip({
     <button
       type="button"
       aria-pressed={active}
-      disabled={disabled}
+      onMouseDown={event => event.preventDefault()}
       onClick={onClick}
       className={cn(
-        "h-6 rounded-full border px-2 text-[11px] leading-none transition-colors",
+        "h-7 max-w-48 truncate rounded-full border px-2.5 text-xs leading-none transition-colors",
         active
           ? "border-brand/45 bg-brand-soft text-brand"
           : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-        disabled && "pointer-events-none opacity-40",
       )}
     >
       {children}
@@ -101,7 +100,7 @@ export function SearchDialog() {
   const open = useUi((s) => s.searchOpen);
   const setOpen = useUi((s) => s.setSearchOpen);
   const reveal = useWorkspace((s) => s.reveal);
-  const setError = useWorkspace((s) => s.setError);
+  const [error, setError] = useState("");
   const selectedId = useWorkspace((s) => s.selectedId);
   const setFindSeed = useUi((s) => s.setFindSeed);
 
@@ -109,12 +108,28 @@ export function SearchDialog() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [active, setActive] = useState(0);
   const [loading, setLoading] = useState(false);
-  /** result filters that run on the client: precise and instant */
-  const [folderOnly, setFolderOnly] = useState(false);
+  const [week, setWeek] = useState(false);
+  const [attempt, retry] = useState(0);
+  const nodes = useWorkspace(s => s.nodes);
+  const selected = selectedId ? nodes[selectedId] : undefined;
+  const folder = selected?.kind === "folder" ? selected : nodes[selected?.parentId ?? ""];
+  const [folderId, setFolderId] = useState("");
+  const locations = useMemo(() => open ? Object.values(nodes)
+    .filter(node => node.kind === "folder" && !node.builtin && !isTrashed(nodes, node.id))
+    .map(node => ({ id: node.id, path: [breadcrumbOf(nodes, node.id), node.name].filter(Boolean).join(" / ") }))
+    .sort((a, b) => a.path.localeCompare(b.path)) : [], [open, nodes]);
   const [titleOnly, setTitleOnly] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
+  const scope = folderId || undefined;
+  const root = useWorkspace(s => s.rootPath);
+  const request = JSON.stringify([root, query, scope, titleOnly, week, attempt]);
+  const [completed, setCompleted] = useState("");
+  const pending = loading || completed !== request;
+  const results = useMemo(() => pending ? [] : hits.filter(hit => !!nodes[hit.id]).map(hit => ({
+    hit, trashed: isTrashed(nodes, hit.id), crumb: breadcrumbOf(nodes, hit.id),
+  })), [hits, nodes, pending]);
 
   useEffect(() => {
     if (!open) return;
@@ -122,6 +137,8 @@ export function SearchDialog() {
     setHits([]);
     setActive(0);
     setTitleOnly(false);
+    setFolderId("");
+    setWeek(false);
     setFindSeed(null);
     const raf = requestAnimationFrame(() => inputRef.current?.focus());
     return () => {
@@ -137,9 +154,12 @@ export function SearchDialog() {
     if (!open) return;
     const token = ++seq.current;
     setLoading(true);
+    setHits([]);
+    setError("");
+    setActive(0);
     const timer = window.setTimeout(() => {
       void api
-        .searchDocs(query)
+        .searchDocs(week ? query + " updated:>7d" : query, scope, titleOnly)
         .then((res) => {
           if (token !== seq.current) return;
           setHits(res);
@@ -150,11 +170,11 @@ export function SearchDialog() {
           setError(errorMessage(err));
         })
         .finally(() => {
-          if (token === seq.current) setLoading(false);
+          if (token === seq.current) { setCompleted(request); setLoading(false); }
         });
     }, query.trim() ? 120 : 0);
-    return () => clearTimeout(timer);
-  }, [open, query, setError]);
+    return () => { seq.current++; clearTimeout(timer); };
+  }, [open, request]);
 
   const openHit = useCallback(
     (hit: SearchHit | undefined) => {
@@ -162,61 +182,29 @@ export function SearchDialog() {
       // the first free-text word becomes the in-document find query, so the
       // reader lands on the actual line instead of only on the right file
       const term = textTerms(query)[0] ?? "";
-      setFindSeed(term || null);
+      setFindSeed(titleOnly ? null : term || null);
       reveal(hit.id);
       setOpen(false);
     },
-    [query, reveal, setFindSeed, setOpen],
+    [query, titleOnly, reveal, setFindSeed, setOpen],
   );
 
-  const toggleToken = (token: string) => {
-    setQuery((current) => {
-      const parts = current.split(/\s+/).filter(Boolean);
-      return parts.includes(token)
-        ? parts.filter((part) => part !== token).join(" ")
-        : [...parts, token].join(" ");
-    });
-  };
-
-  /**
-   * "仅标题" rewrites free terms to `title:…`, which is the syntax the Rust
-   * parser already understands. Turning it off strips the prefix again.
-   */
-  const toggleTitleOnly = () => {
-    setTitleOnly((previous) => {
-      const next = !previous;
-      setQuery((current) => {
-        const parts = current.split(/\s+/).filter(Boolean);
-        if (next) {
-          return parts
-            .map((part) =>
-              /^(path|in|folder|updated|before|after|title):/i.test(part)
-                ? part
-                : `title:${part}`,
-            )
-            .join(" ");
-        }
-        return parts.map((part) => part.replace(/^title:/i, "")).join(" ");
-      });
-      return next;
-    });
-  };
-
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(e.nativeEvent)) return;
     // Ctrl+N/Ctrl+P page through the hits here. They must not also reach the
     // window-level shortcut handler, where Ctrl+N means "new document".
     const paging = e.key === "n" || e.key === "p";
     if (e.key === "ArrowDown" || (e.key === "n" && e.ctrlKey)) {
       e.preventDefault();
       if (paging) e.stopPropagation();
-      setActive((i) => (hits.length ? (i + 1) % hits.length : 0));
+      setActive(i => moveSelection(i, 1, results.length));
     } else if (e.key === "ArrowUp" || (e.key === "p" && e.ctrlKey)) {
       e.preventDefault();
       if (paging) e.stopPropagation();
-      setActive((i) => (hits.length ? (i - 1 + hits.length) % hits.length : 0));
+      setActive(i => moveSelection(i, -1, results.length));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      openHit(hits[active]);
+      openHit(results[active]?.hit);
     }
   };
 
@@ -224,24 +212,11 @@ export function SearchDialog() {
     if (!open) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
     el?.scrollIntoView({ block: "nearest" });
-  }, [active, open, hits]);
+  }, [active, open, results]);
 
-  // one pass per result set: the trashed flag and the breadcrumb used to be
-  // recomputed inside the render loop (twice per row!), and the whole tree was
-  // subscribed just for that
-  const results = useMemo(() => {
-    const { nodes } = useWorkspace.getState();
-    const scope = folderOnly && selectedId ? breadcrumbOf(nodes, selectedId) : null;
-    return hits
-      .map((hit) => ({
-        hit,
-        trashed: isTrashed(nodes, hit.id),
-        crumb: breadcrumbOf(nodes, hit.id),
-      }))
-      .filter(({ crumb }) =>
-        scope == null ? true : crumb === scope || crumb.startsWith(`${scope} / `),
-      );
-  }, [hits, folderOnly, selectedId]);
+  useEffect(() => {
+    if (active >= results.length) setActive(0);
+  }, [active, results.length]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -257,35 +232,45 @@ export function SearchDialog() {
             onKeyDown={onKeyDown}
             placeholder={t("Search titles and text")}
             spellCheck={false}
-            className="h-11 min-w-0 flex-1 selectable bg-transparent text-[14px] outline-none placeholder:text-muted-foreground/60"
+            className="h-11 min-w-0 flex-1 selectable bg-transparent text-[14px] outline-none placeholder:text-muted-foreground/80"
           />
-          {loading && <Loader2 className="size-4 animate-spin text-muted-foreground/60" />}
+          {pending && <Loader2 className="size-4 animate-spin text-muted-foreground/60" />}
           <kbd className="hidden shrink-0 sm:block">esc</kbd>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 px-3.5 py-1.5">
+          <select aria-label={t("All locations")} value={folderId}
+            className={cn("h-7 max-w-44 rounded-full border bg-background px-2 text-xs", scope ? "border-brand/50 text-brand" : "border-border text-muted-foreground")}
+            onChange={event => { setFolderId(event.target.value); inputRef.current?.focus(); }}>
+            <option value="">{t("All locations")}</option>
+            {locations.map(location => <option key={location.id} value={location.id}>
+              {folder?.id === location.id ? t("Current folder") + " · " : ""}{location.path}
+            </option>)}
+          </select>
           <FilterChip
-            active={folderOnly}
-            disabled={!selectedId}
-            onClick={() => setFolderOnly((value) => !value)}
-          >
-            {t("Current folder")}
-          </FilterChip>
-          <FilterChip
-            active={query.split(/\s+/).includes("updated:>7d")}
-            onClick={() => toggleToken("updated:>7d")}
+            active={week}
+            onClick={() => setWeek(!week)}
           >
             {t("Last 7 days")}
           </FilterChip>
-          <FilterChip active={titleOnly} onClick={toggleTitleOnly}>
+          <FilterChip active={titleOnly} onClick={() => setTitleOnly(!titleOnly)}>
             {t("Titles only")}
           </FilterChip>
+          {(week || titleOnly || scope || query) && (
+            <button className="rounded px-2 py-1 text-xs text-brand hover:bg-brand-soft" onClick={() => {
+              setQuery(""); setWeek(false); setFolderId(""); setTitleOnly(false); inputRef.current?.focus();
+            }}>{t("Clear")}</button>
+          )}
+          <span className="ml-auto text-xs text-muted-foreground" aria-live="polite">{results.length || ""}</span>
         </div>
 
         <div ref={listRef} className="scroller scroll-pane max-h-[58vh] overflow-y-auto p-1.5">
-          {results.length === 0 && !loading && (
+          {error && !pending && <div role="alert" className="p-4 text-center text-sm text-destructive">
+            {error} <button className="underline" onClick={() => retry(attempt + 1)}>{t("Retry")}</button>
+          </div>}
+          {results.length === 0 && !pending && !error && (
             <div className="px-3 py-8 text-center text-[12.5px] text-muted-foreground/70">
-              {query.trim() ? t("No matches") : t("No notes to search yet")}
+              {query.trim() || scope || week || titleOnly ? t("No matches") : t("No notes to search yet")}
             </div>
           )}
 
@@ -302,7 +287,7 @@ export function SearchDialog() {
               onMouseMove={() => setActive(index)}
               onClick={() => openHit(hit)}
               className={cn(
-                "flex w-full cursor-default items-start gap-2.5 rounded-md px-2.5 py-2 text-left outline-none",
+                "flex w-full cursor-default items-start gap-2.5 rounded-md px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/60",
                 index === active ? "bg-brand-soft text-foreground" : "text-foreground/85",
               )}
             >
@@ -331,7 +316,7 @@ export function SearchDialog() {
                   </span>
                 )}
                 {crumb && (
-                  <span className="mt-0.5 block truncate text-[10.5px] text-muted-foreground/60">
+                  <span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground/90">
                     {crumb}
                   </span>
                 )}
@@ -344,6 +329,7 @@ export function SearchDialog() {
         </div>
 
         <div className="hidden border-t border-border/70 px-3.5 py-1.5 text-[10.5px] text-muted-foreground/70 sm:block">
+          <span className="float-right">↑↓ {t("Select")}　↵ {t("Open")}</span>
           {t("Try")} <code className="font-mono">path:folder</code>,{" "}
           <code className="font-mono">title:heading</code>,{" "}
           <code className="font-mono">updated:&gt;7d</code>

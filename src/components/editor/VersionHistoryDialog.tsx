@@ -199,10 +199,8 @@ export function VersionHistoryDialog({ docId, onRestored }: Props) {
 
   const restore = async (ts: number) => {
     setRestoring(ts);
-    const key = `doc:${docId}`;
     try {
-      await saveQueue.flush(key);
-      saveQueue.cancel(key);
+      await saveQueue.flushAll();
       const doc = await api.restoreDocVersion(docId, ts);
       const missing = await countMissingAssets(doc.content);
       if (missing > 0) {
@@ -226,9 +224,8 @@ export function VersionHistoryDialog({ docId, onRestored }: Props) {
   /** "存一个版本": flush pending edits, then snapshot what is on disk now. */
   const createSnapshot = async () => {
     setCreating(true);
-    const key = `doc:${docId}`;
     try {
-      await saveQueue.flush(key);
+      await saveQueue.flushAll();
       const created = await api.createDocVersion(docId);
       const list = await loadVersions();
       setSelectedTs(created.ts);

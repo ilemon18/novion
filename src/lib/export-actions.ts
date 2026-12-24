@@ -63,7 +63,7 @@ export async function exportDoc(
   format: ExportFormat,
 ): Promise<ExportResult | null> {
   try {
-    await saveQueue.flush(`doc:${docId}`);
+    await saveQueue.flushAll();
     const result = await api.exportDoc(docId, format);
     announce(
       result.path,

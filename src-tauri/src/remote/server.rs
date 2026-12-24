@@ -359,7 +359,12 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
         "doc_stamp" => value!(crate::docs::doc_stamp(app.clone(), arg(args, "id")?).await?),
         "workspace_stamp" => value!(crate::docs::workspace_stamp(app.clone()).await?),
         "search_docs" => {
-            value!(crate::search::search_docs(app.clone(), arg(args, "query")?).await?)
+            value!(crate::search::search_docs(
+                app.clone(),
+                arg(args, "query")?,
+                args.get("folderId").and_then(Value::as_str).map(str::to_owned),
+                args.get("titlesOnly").and_then(Value::as_bool),
+            ).await?)
         }
         "backlinks_doc" => {
             value!(crate::links::backlinks_doc(app.clone(), arg(args, "id")?).await?)

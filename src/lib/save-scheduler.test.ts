@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { saveQueue } from "./save-scheduler";
+import { saveQueue, documentKey, withSavedWorkspace } from "./save-scheduler";
 
 describe("save queue release", () => {
   it("flushes pending work and removes an idle entry", async () => {
@@ -117,4 +117,65 @@ describe("save queue release", () => {
 
     expect(calls).toBe(2);
   });
+});
+
+describe("workspace save boundary", () => {
+  it("blocks switches during retry and after exhaustion, then recovers", async () => {
+    const change = vi.fn(async () => {});
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const key = documentKey("one", "same") + ":title";
+    try {
+      saveQueue.schedule(key, async () => { throw new Error("disk full"); }, "draft");
+      await expect(withSavedWorkspace(change)).rejects.toThrow("Unsaved");
+      expect(saveQueue.status(key)).toBe("retrying");
+      for (let i = 0; i < 3; i++) await saveQueue.flush(key);
+      expect(saveQueue.status(key)).toBe("error");
+      expect(saveQueue.pendingDocuments("one")).toEqual(["same"]);
+      expect(saveQueue.pendingDocuments("two")).toEqual([]);
+      await expect(withSavedWorkspace(change)).rejects.toThrow();
+      expect(change).not.toHaveBeenCalled();
+      saveQueue.schedule(key, async () => {});
+      await withSavedWorkspace(change);
+      expect(change).toHaveBeenCalledOnce();
+    } finally {
+      log.mockRestore();
+      saveQueue.cancel(key);
+    }
+  });
+
+  it("retains a conflict across eviction until explicitly resolved", async () => {
+    const key = documentKey("one", "b");
+    saveQueue.schedule(key, async () => {
+      saveQueue.pause(key, "mine");
+      throw new Error("conflict");
+    });
+    await saveQueue.release(key);
+    await expect(saveQueue.flushAll()).rejects.toThrow("Unsaved");
+    expect(saveQueue.details(key).draft).toBe("mine");
+    expect(saveQueue.status(key)).toBe("conflict");
+    saveQueue.cancel(key);
+    await saveQueue.flushAll();
+  });
+
+  it("never runs a late transition after a timeout", async () => {
+    const change = vi.fn(async () => {});
+    let finish!: () => void;
+    saveQueue.schedule("slow", () => new Promise<void>(resolve => { finish = resolve; }));
+    await expect(withSavedWorkspace(change, 10)).rejects.toThrow("Unsaved");
+    finish();
+    await saveQueue.flushAll();
+    expect(change).not.toHaveBeenCalled();
+    saveQueue.cancel("slow");
+  });
+});
+
+it("preserves a newer paused draft when an older write completes", async () => {
+  const key = documentKey("local", "note");
+  saveQueue.schedule(key, async () => {
+    saveQueue.pause(key, "latest");
+  }, "first");
+  await saveQueue.flush(key);
+  expect(saveQueue.details(key).draft).toBe("latest");
+  expect(saveQueue.status(key)).toBe("conflict");
+  saveQueue.cancel(key);
 });

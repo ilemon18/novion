@@ -9,7 +9,7 @@ import {
   type SwitchMode,
   type SwitchStats,
 } from "@/lib/tauri";
-import { saveQueue } from "@/lib/save-scheduler";
+import { withSavedWorkspace } from "@/lib/save-scheduler";
 import { useWorkspace } from "@/store/workspace";
 
 interface StorageStore {
@@ -53,15 +53,16 @@ export const useStorage = create<StorageStore>((set, get) => ({
     set({ switching: true, progress: null, error: null });
     try {
       // never let an autosave land in the old root mid-switch
-      await saveQueue.flushAll();
-      const result = await api.setStorage(target, mode);
+      return await withSavedWorkspace(async () => {
+        const result = await api.setStorage(target, mode);
 
-      useWorkspace.getState().adopt(result.workspace, result.root);
-      window.dispatchEvent(new Event("novion:storage-changed"));
+        useWorkspace.getState().adopt(result.workspace, result.root);
+        window.dispatchEvent(new Event("novion:storage-changed"));
 
-      const info = await api.getStorageState();
-      set({ info, switching: false, progress: null });
-      return result.stats;
+        const info = await api.getStorageState();
+        set({ info, switching: false, progress: null });
+        return result.stats;
+      });
     } catch (err) {
       set({ switching: false, progress: null, error: errorMessage(err) });
       return null;

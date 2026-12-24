@@ -17,7 +17,6 @@ import { useUi } from "@/store/ui";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 import { RemoteSettingsBlocked, useRemoteSettingsBlocked } from "./RemoteSettingsBlocked";
-import { MaintenanceSection } from "./MaintenanceSection";
 
 type Phase = "idle" | "confirm" | "running" | "done";
 
@@ -407,7 +406,7 @@ export function StorageSection() {
         </div>
       </div>
 
-      <MaintenanceSection />
+
       </div>
   );
 }

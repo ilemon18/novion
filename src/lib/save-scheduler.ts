@@ -1,3 +1,4 @@
+import { journal } from "./draft-journal";
 /**
  * Keyed, debounced, single-flight autosave queue.
  *
@@ -6,11 +7,14 @@
  * - Retries failed writes with backoff and keeps the dirty payload alive.
  * - Runs entirely outside React; the editor only pushes a closure.
  */
-export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
+export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error" | "retrying" | "conflict";
 
 type Run = () => Promise<void>;
 
 interface Entry {
+  draft?: unknown;
+  reason?: string;
+  savedAt?: number;
   run: Run | null;
   debounce: ReturnType<typeof setTimeout> | null;
   maxWait: ReturnType<typeof setTimeout> | null;
@@ -84,7 +88,7 @@ async function drain(key: string) {
   const e = entries.get(key);
   if (!e) return;
   clearTimers(e);
-  if (e.inflight) return;
+  if (e.inflight || !e.pending || e.status === "conflict" || e.retry) return;
 
   // While a write is in flight, schedule() may replace e.run with a newer
   // snapshot. Keep writing until no newer snapshot is pending; the old
@@ -96,18 +100,29 @@ async function drain(key: string) {
     emit(key, "saving");
     try {
       await run();
+      if (entries.get(key) !== e) return;
+      if (saveQueue.status(key) === "conflict") return;
+      e.savedAt = Date.now();
+      e.reason = undefined;
+      if (!e.pending) {
+        journal?.change(key);
+        e.draft = undefined;
+        e.run = null;
+      }
       e.failures = 0;
     } catch (err) {
       // A save cancelled from its own run (deleted document, corrupt file,
       // conflict pause) must not schedule a retry for an entry that is gone.
       if (entries.get(key) !== e) return;
+      e.reason = String((err as Error)?.message ?? err);
+      if (saveQueue.status(key) === "conflict") return;
       console.error("[novion] save failed", key, err);
       e.failures += 1;
       e.pending = true;
       if (e.failures > MAX_RETRIES) {
         emit(key, "error");
       } else {
-        emit(key, "dirty");
+        emit(key, "retrying");
         e.retry = setTimeout(() => {
           // Clear before draining so a successful retry can report "saved" and
           // hasPending() stops treating the entry as stuck.
@@ -127,9 +142,29 @@ async function drain(key: string) {
   if (!e.retry) emit(key, "saved");
 }
 
+export const documentKey = (root: string, id: string) => JSON.stringify([root, id]);
+
 export const saveQueue = {
-  schedule(key: string, run: Run) {
+  details(key: string) {
+    const e = entries.get(key);
+    return { reason: e?.reason, savedAt: e?.savedAt, draft: e?.draft };
+  },
+
+  pause(key: string, draft: unknown) {
     const e = entry(key);
+    clearTimers(e);
+    if (e.retry) clearTimeout(e.retry);
+    e.retry = null;
+    e.pending = true;
+    e.draft = draft;
+    journal?.change(key, draft);
+    emit(key, "conflict");
+  },
+
+  schedule(key: string, run: Run, draft?: unknown) {
+    const e = entry(key);
+    e.draft = draft;
+    journal?.change(key, draft);
     e.run = run;
     e.pending = true;
     e.generation += 1;
@@ -156,8 +191,9 @@ export const saveQueue = {
     // storage switches and window blur all rely on this being a real flush.
     for (;;) {
       await waitForIdle(e);
+      if (entries.get(key) !== e || e.status === "conflict" || e.retry) return;
       await drain(key);
-      if (entries.get(key) !== e || e.retry) return;
+      if (entries.get(key) !== e || e.retry || saveQueue.status(key) === "error" || saveQueue.status(key) === "conflict") return;
       if (!e.inflight && !e.pending) return;
       if (!e.run) {
         e.pending = false;
@@ -175,9 +211,21 @@ export const saveQueue = {
     return false;
   },
 
+  pendingDocuments(root: string): string[] {
+    const ids = new Set<string>();
+    for (const [key, e] of entries) {
+      if (!e.pending && !e.inflight) continue;
+      if (!key.startsWith("[")) continue;
+      const [owner, id] = JSON.parse(key.replace(/:title$/, ""));
+      if (root === owner) ids.add(id);
+    }
+    return [...ids];
+  },
+
   /** Flush every pending document (used before switching the storage root). */
   async flushAll() {
     await Promise.all([...entries.keys()].map((key) => saveQueue.flush(key)));
+    if (saveQueue.hasPending()) throw new Error("Unsaved changes");
   },
 
   /**
@@ -216,7 +264,9 @@ export const saveQueue = {
     if (e.retry) clearTimeout(e.retry);
     e.pending = false;
     e.run = null;
+    journal?.change(key);
     entries.delete(key);
+    listeners.forEach((fn) => fn(key, "idle"));
   },
 
   status(key: string): SaveStatus {
@@ -228,3 +278,31 @@ export const saveQueue = {
     return () => listeners.delete(fn);
   },
 };
+
+let transitioning = false;
+export function transitionActive() { return transitioning; }
+
+/** Keep the old route live through the last write and exclude concurrent transitions. */
+export async function withSavedWorkspace<T>(change: () => Promise<T>, timeoutMs?: number): Promise<T> {
+  if (transitioning) throw new Error("Workspace busy");
+  transitioning = true;
+  const shell = typeof document === "undefined" ? null : document.getElementById("root");
+  shell?.setAttribute("inert", "");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const flushed = saveQueue.flushAll();
+    if (timeoutMs) {
+      await Promise.race([flushed, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Unsaved changes")), timeoutMs);
+      })]);
+    } else {
+      await flushed;
+    }
+    if (saveQueue.hasPending()) throw new Error("Unsaved changes");
+    return await change();
+  } finally {
+    if (timer) clearTimeout(timer);
+    shell?.removeAttribute("inert");
+    transitioning = false;
+  }
+}

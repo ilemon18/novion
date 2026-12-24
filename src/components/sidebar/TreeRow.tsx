@@ -190,7 +190,11 @@ function TreeRowImpl(props: TreeRowProps) {
       onDragEnd={onDragEnd}
       onClick={() => {
         onActivate(node.id);
-        if (isFolder) onToggle(node.id);
+        if (isFolder) {
+          onToggle(node.id);
+          const state = useWorkspace.getState();
+          if (!state.selectedId || state.nodes[state.selectedId]?.kind === "folder") onSelect(node.id);
+        }
         else onSelect(node.id);
       }}
       onDoubleClick={(e) => {
@@ -206,23 +210,23 @@ function TreeRowImpl(props: TreeRowProps) {
           : active
             ? "bg-sidebar-active text-foreground"
             : "text-foreground/85 hover:bg-sidebar-hover",
-        dropZone === "inside" && "bg-brand-soft ring-1 ring-inset ring-brand/50",
+        dropZone === "inside" && "bg-brand-soft text-brand ring-2 ring-inset ring-brand/70",
       )}
     >
       {selected && (
         <span className="pointer-events-none absolute inset-y-[6px] left-0 w-[2px] rounded-full bg-brand" />
       )}
       {dropZone === "before" && (
-        <span className="pointer-events-none absolute inset-x-1 -top-px h-[2px] rounded bg-brand transition-all duration-100" />
+        <span className="pointer-events-none absolute inset-x-1 -top-px h-[2px] rounded bg-brand before:absolute before:-top-0.5 before:size-1.5 before:rounded-full before:bg-brand" />
       )}
       {dropZone === "after" && (
-        <span className="pointer-events-none absolute inset-x-1 -bottom-px h-[2px] rounded bg-brand transition-all duration-100" />
+        <span className="pointer-events-none absolute inset-x-1 -bottom-px h-[2px] rounded bg-brand before:absolute before:-top-0.5 before:size-1.5 before:rounded-full before:bg-brand" />
       )}
 
       {isFolder ? (
         <ChevronRight
           className={cn(
-            "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+            "size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform duration-150",
             expanded && "rotate-90",
           )}
           onClick={(e) => {

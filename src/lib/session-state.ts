@@ -18,6 +18,7 @@ const KEY_PREFIX = "novion:session:";
 export type PreferenceStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export interface SessionMemory {
+  recent?: string[];
   /** document that was open in the editor, `null` = never opened one */
   docId: string | null;
   /** pixel offset of the sidebar tree, so the last row is where the user left it */
@@ -68,6 +69,9 @@ export function readSession(store: PreferenceStore, rootPath: string): SessionMe
 
   const sections = isObject(parsed.sections) ? parsed.sections : {};
   return {
+    ...(Array.isArray(parsed.recent) ? {
+      recent: parsed.recent.filter((id): id is string => typeof id === "string").slice(0, 12),
+    } : {}),
     docId: typeof parsed.docId === "string" && parsed.docId ? parsed.docId : null,
     treeScrollTop: readScroll(parsed.treeScrollTop),
     sections: {
@@ -80,7 +84,7 @@ export function readSession(store: PreferenceStore, rootPath: string): SessionMe
 /** True when nothing worth remembering is left (the key can go). */
 function isEmpty(memory: SessionMemory): boolean {
   return (
-    !memory.docId &&
+    !memory.recent?.length && !memory.docId &&
     memory.treeScrollTop <= 0 &&
     !memory.sections.completed &&
     !memory.sections.trash

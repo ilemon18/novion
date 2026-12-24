@@ -14,6 +14,26 @@
 export type MessageRow = readonly [string, string, string, string];
 
 export const MESSAGES: Record<string, MessageRow> = {
+  "Forward": ["前进", "前進", "進む", "Avanzar"],
+  "Reopen closed tab": ["重新打开关闭的标签页", "重新開啟已關閉的分頁", "閉じたタブを開く", "Reabrir pestaña cerrada"],
+  "Recover drafts": ["恢复草稿", "復原草稿", "下書きを復元", "Recuperar borradores"],
+  "Draft recovery storage unavailable": ["无法写入恢复草稿，请及时保存笔记", "無法寫入復原草稿，請及時儲存筆記", "復元用の下書きを保存できません。ノートを保存してください。", "No se pudo guardar el borrador de recuperación. Guarda la nota."],
+  "All locations": ["全部位置", "全部位置", "すべての場所", "Todas las ubicaciones"],
+  "Copy draft": ["复制草稿", "複製草稿", "下書きをコピー", "Copiar borrador"],
+  "Discard unsaved changes?": ["确认丢弃未保存的修改？", "確定捨棄未儲存的修改？", "未保存の変更を破棄しますか？", "¿Descartar cambios sin guardar?"],
+  "Unable to read the original note": ["无法读取原笔记", "無法讀取原筆記", "元のノートを読み込めません", "No se pudo leer la nota original"],
+  "Unsaved changes": ["尚有修改未保存", "尚有修改未儲存", "未保存の変更があります", "Cambios sin guardar"],
+  "Retrying save…": ["保存失败，正在重试…", "儲存失敗，正在重試…", "保存を再試行中…", "Reintentando guardar…"],
+  "Recently used": ["最近使用", "最近使用", "最近使用したコマンド", "Usados recientemente"],
+  "Recently opened": ["最近打开", "最近開啟", "最近開いたノート", "Abiertas recientemente"],
+  "Locate in sidebar": ["在侧边栏定位", "在側邊欄定位", "サイドバーで表示", "Mostrar en la barra lateral"],
+  "{folders} folders · {docs} notes": ["{folders} 个文件夹 · {docs} 篇笔记", "{folders} 個資料夾 · {docs} 篇筆記", "フォルダー {folders} 件 · ノート {docs} 件", "{folders} carpetas · {docs} notas"],
+  "Getting started": ["使用指南", "使用指南", "使い方", "Primeros pasos"],
+  "Create a note, then type / to insert a block. Changes save automatically.": ["新建笔记后，输入 / 插入内容块。修改会自动保存。", "新增筆記後，輸入 / 插入區塊。修改會自動儲存。", "ノートを作成し、/ でブロックを挿入します。変更は自動保存されます。", "Crea una nota y escribe / para insertar un bloque. Los cambios se guardan automáticamente."],
+  "Preferences": ["个人偏好", "個人偏好", "環境設定", "Preferencias"],
+  "Data and sync": ["数据与同步", "資料與同步", "データと同期", "Datos y sincronización"],
+  "AI and extensions": ["智能与扩展", "智慧與擴充功能", "AI と拡張機能", "IA y extensiones"],
+  "Maintenance": ["数据维护", "資料維護", "メンテナンス", "Mantenimiento"],
   // ------------------------------------------------------------------ common
   ", ": ["，", "，", "、", "，"],
   "; ": ["；", "；", "；", "; "],

@@ -1,5 +1,9 @@
+import { useEffect, useState } from "react";
+import { MaintenanceSection } from "./MaintenanceSection";
+import { RemoteSettingsBlocked, useRemoteSettingsBlocked } from "./RemoteSettingsBlocked";
 import {
   Bot,
+  Eraser,
   HardDrive,
   Info,
   NotebookPen,
@@ -35,6 +39,7 @@ export type SettingsSectionId =
   | "sharing"
   | "mcp"
   | "notion"
+  | "maintenance"
   | "about";
 
 interface SectionDef {
@@ -99,6 +104,12 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
     component: McpSection,
   },
   {
+    id: "maintenance",
+    label: "Maintenance",
+    icon: Eraser,
+    component: MaintenanceSection,
+  },
+  {
     id: "about",
     label: "About",
     icon: Info,
@@ -113,47 +124,69 @@ export function SettingsDialog() {
   const sectionId = useUi((s) => s.settingsSection);
   const setSection = useUi((s) => s.setSettingsSection);
 
+  const blocked = useRemoteSettingsBlocked();
+  const [query, setQuery] = useState("");
+  useEffect(() => { if (!open) setQuery(""); }, [open]);
+  const groups = [
+    { name: t("Preferences"), ids: ["general", "appearance", "editor"] },
+    { name: t("Data and sync"), ids: ["storage", "sharing", "notion"] },
+    { name: t("AI and extensions"), ids: ["agent", "mcp"] },
+    { name: "Novion", ids: ["maintenance", "about"] },
+  ];
+  const hints: Record<SettingsSectionId, string[]> = {
+    general: [t("Language"), t("Tabs")], appearance: [t("Mode"), t("App font"), t("Body text size")],
+    editor: [t("Version history limit")], storage: ["iCloud", t("Data location")],
+    sharing: ["LAN", "Wi-Fi"], notion: [t("Automatic sync")], agent: [t("Model providers"), t("API key")],
+    mcp: [t("Local MCP server")], maintenance: [t("Trash")], about: [t("Automatic updates")],
+  };
+  const filtered = groups.map(group => ({
+    ...group, sections: SETTINGS_SECTIONS.filter(s => group.ids.includes(s.id) &&
+      [s.label, t(s.label), group.name, ...hints[s.id]].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
+      .sort((a, b) => group.ids.indexOf(a.id) - group.ids.indexOf(b.id)),
+  })).filter(group => group.sections.length);
   const active =
     SETTINGS_SECTIONS.find((s) => s.id === sectionId) ?? SETTINGS_SECTIONS[0];
   const ActiveSection = active.component;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="h-[min(560px,84vh)] w-[min(760px,calc(100vw-40px))] overflow-hidden p-0">
+      <DialogContent className="h-[min(620px,88vh)] w-[min(820px,calc(100vw-32px))] overflow-hidden p-0">
         <DialogTitle className="sr-only">{t("Settings")}</DialogTitle>
         <div className="flex h-full min-h-0">
           <nav
-            className="flex w-[152px] shrink-0 flex-col border-r border-border/70 p-2"
-            style={{ background: "var(--sidebar)" }}
+            className="scroller flex w-[clamp(140px,24vw,196px)] shrink-0 flex-col overflow-y-auto border-r border-border/70 bg-sidebar p-2"
           >
-            <div className="px-2 py-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-              {t("Settings")}
-            </div>
-            {SETTINGS_SECTIONS.map((section) => {
-              const isActive = section.id === active.id;
-              return (
-                <button
-                  key={section.id}
-                  onClick={() => setSection(section.id)}
-                  className={cn(
-                    "relative flex h-8 items-center gap-2 rounded-md px-2 text-[13px] transition-colors",
-                    isActive
-                      ? "bg-brand-soft text-foreground"
-                      : "text-foreground/75 hover:bg-accent/60",
-                  )}
-                  aria-current={isActive}
-                >
-                  {isActive && (
-                    <span className="absolute inset-y-[7px] left-0 w-[2px] rounded-full bg-brand" />
-                  )}
-                  <section.icon
-                    className={cn("size-4", isActive ? "text-brand" : "text-muted-foreground")}
-                    strokeWidth={1.8}
-                  />
-                  <span className="truncate">{t(section.label)}</span>
-                </button>
-              );
-            })}
+            <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t("Search")}
+              aria-label={t("Search")} className="selectable mb-1 h-8 w-full shrink-0 rounded-lg border border-border bg-background px-2 text-[13px] outline-none focus:border-brand" />
+            {!filtered.length && <p className="p-2 text-xs text-muted-foreground">{t("No matches")}</p>}
+            {filtered.map(group => <div key={group.name}>
+              <h3 className="px-2 pb-1 pt-3 text-[11px] font-medium tracking-wide text-muted-foreground">{group.name}</h3>
+              {group.sections.map((section) => {
+                const isActive = section.id === active.id;
+                return (
+                  <button
+                    key={section.id}
+                    onClick={() => setSection(section.id)}
+                    className={cn(
+                      "relative flex h-9 w-full items-center gap-2 rounded-md px-2 text-[13px] transition-colors",
+                      isActive
+                        ? "bg-brand-soft text-foreground"
+                        : "text-foreground/75 hover:bg-accent/60",
+                    )}
+                    aria-current={isActive}
+                  >
+                    {isActive && (
+                      <span className="absolute inset-y-[7px] left-0 w-[2px] rounded-full bg-brand" />
+                    )}
+                    <section.icon
+                      className={cn("size-4", isActive ? "text-brand" : "text-muted-foreground")}
+                      strokeWidth={1.8}
+                    />
+                    <span className="truncate">{t(section.label)}</span>
+                  </button>
+                );
+              })}
+            </div>)}
           </nav>
 
           <div className="flex min-w-0 flex-1 flex-col">
@@ -168,8 +201,8 @@ export function SettingsDialog() {
               </DialogClose>
             </div>
 
-            <div className="scroller scroll-pane min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              <ActiveSection />
+            <div key={active.id} className="scroller scroll-pane min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              {blocked && active.id === "maintenance" ? <RemoteSettingsBlocked /> : <ActiveSection />}
             </div>
           </div>
         </div>

@@ -1,3 +1,5 @@
+import { moveSelection } from "@/lib/list-navigation";
+import { isImeKey } from "@/lib/use-ime-safe-input";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, FileText } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -42,7 +44,8 @@ export function QuickSwitcher() {
     return () => window.clearTimeout(id);
   }, [open]);
 
-  const rows = useMemo(() => rankQuick(nodes, query), [nodes, query]);
+  const recent = useWorkspace(s => s.memory.recent);
+  const rows = useMemo(() => rankQuick(nodes, query, 24, recent), [nodes, query, recent]);
 
   useEffect(() => {
     setActive((index) => Math.min(index, Math.max(rows.length - 1, 0)));
@@ -65,14 +68,15 @@ export function QuickSwitcher() {
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(event.nativeEvent)) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (rows.length) setActive((index) => (index + 1) % rows.length);
+      setActive(i => moveSelection(i, 1, rows.length));
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (rows.length) setActive((index) => (index - 1 + rows.length) % rows.length);
+      setActive(i => moveSelection(i, -1, rows.length));
       return;
     }
     if (event.key === "Enter") {
@@ -106,7 +110,7 @@ export function QuickSwitcher() {
             onKeyDown={onKeyDown}
             placeholder={picking ? t("Choose a note") : t("Jump to a note")}
             spellCheck={false}
-            className="h-11 min-w-0 flex-1 selectable bg-transparent text-[14px] outline-none placeholder:text-muted-foreground/60"
+            className="h-11 min-w-0 flex-1 selectable bg-transparent text-[14px] outline-none placeholder:text-muted-foreground/80"
           />
           <kbd className="hidden shrink-0 sm:block">esc</kbd>
         </div>
@@ -120,7 +124,7 @@ export function QuickSwitcher() {
 
           {!query.trim() && rows.length > 0 && (
             <div className="px-2.5 pb-1 pt-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground/70">
-              {t("Recently edited")}
+              {recent?.length ? t("Recently opened") : t("Recently edited")}
             </div>
           )}
 
@@ -131,7 +135,7 @@ export function QuickSwitcher() {
               onMouseMove={() => setActive(index)}
               onClick={() => pick(row.id)}
               className={cn(
-                "flex w-full cursor-default items-center gap-2.5 rounded-md px-2.5 py-2 text-left outline-none",
+                "flex w-full cursor-default items-center gap-2.5 rounded-md px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/60",
                 index === active ? "bg-brand-soft text-foreground" : "text-foreground/85",
               )}
             >
@@ -142,7 +146,7 @@ export function QuickSwitcher() {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13.5px] font-medium">{row.title}</span>
                 {row.crumb && (
-                  <span className="mt-0.5 block truncate text-[10.5px] text-muted-foreground/60">
+                  <span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground/90">
                     {row.crumb}
                   </span>
                 )}
@@ -150,6 +154,9 @@ export function QuickSwitcher() {
               {index === active && <ArrowRight className="size-4 shrink-0 text-brand" />}
             </button>
           ))}
+        </div>
+        <div className="border-t border-border/70 px-4 py-2 text-xs text-muted-foreground">
+          ↑↓ {t("Select")}　↵ {t("Open")}　esc {t("Close")}
         </div>
       </DialogContent>
     </Dialog>

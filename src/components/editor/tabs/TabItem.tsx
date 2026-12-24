@@ -1,3 +1,5 @@
+import { SaveWarning } from "../SaveIndicator";
+import { documentKey } from "@/lib/save-scheduler";
 import { memo, type DragEvent, type MouseEvent } from "react";
 import { FileText, Pin, X } from "lucide-react";
 import { useWorkspace } from "@/store/workspace";
@@ -45,6 +47,7 @@ function TabItemImpl({
   // A tab only re-renders when its own node object changes (rename / move) or
   // when it becomes active; editor typing never touches this component.
   const node = useWorkspace((s) => s.nodes[id]);
+  const root = useWorkspace((s) => s.rootPath);
   const name = node?.name ?? "";
 
   const context = (event: MouseEvent<HTMLElement>) => {
@@ -119,6 +122,7 @@ function TabItemImpl({
           dropAfter ? "opacity-100" : "opacity-0",
         )}
       />
+      <SaveWarning saveKey={documentKey(root, id)} />
       {pinned ? (
         <Pin className="size-3.5 shrink-0 rotate-45 text-brand" strokeWidth={2} />
       ) : (
