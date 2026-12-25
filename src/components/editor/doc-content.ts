@@ -119,3 +119,18 @@ export function serializeContent(snapshot: unknown): unknown {
   }
   return snapshot;
 }
+
+// Journal and autosave often consume the same immutable ProseMirror document.
+// Weak keys allow old snapshots to be collected with their editor history.
+const prepared = new WeakMap<object, { root: string; content: unknown }>();
+
+export function prepareSnapshot(snapshot: unknown, root: string): unknown {
+  if (!isJson(snapshot) || typeof snapshot.toJSON !== "function") {
+    return relativizeContent(snapshot, root);
+  }
+  const hit = prepared.get(snapshot);
+  if (hit?.root === root) return hit.content;
+  const content = relativizeContent(serializeContent(snapshot), root);
+  prepared.set(snapshot, { root, content });
+  return content;
+}

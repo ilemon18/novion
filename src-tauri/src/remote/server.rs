@@ -224,6 +224,7 @@ fn is_mutating(name: &str) -> bool {
         name,
         "ensure_workspace"
             | "read_doc"
+            | "read_doc_snapshot"
             | "doc_stamp"
             | "workspace_stamp"
             | "search_docs"
@@ -330,6 +331,9 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
             crate::comments::delete_comment(app.clone(), arg(args, "docId")?, arg(args, "id")?,)
                 .await?
         ),
+        "read_doc_snapshot" => {
+            value!(crate::docs::read_doc_snapshot(app.clone(), arg(args, "id")?).await?)
+        }
         "read_doc" => value!(crate::docs::read_doc(app.clone(), arg(args, "id")?).await?),
         "restore_doc_backup" => {
             value!(crate::docs::restore_doc_backup(app.clone(), arg(args, "id")?).await?)
@@ -359,12 +363,17 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
         "doc_stamp" => value!(crate::docs::doc_stamp(app.clone(), arg(args, "id")?).await?),
         "workspace_stamp" => value!(crate::docs::workspace_stamp(app.clone()).await?),
         "search_docs" => {
-            value!(crate::search::search_docs(
-                app.clone(),
-                arg(args, "query")?,
-                args.get("folderId").and_then(Value::as_str).map(str::to_owned),
-                args.get("titlesOnly").and_then(Value::as_bool),
-            ).await?)
+            value!(
+                crate::search::search_docs(
+                    app.clone(),
+                    arg(args, "query")?,
+                    args.get("folderId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    args.get("titlesOnly").and_then(Value::as_bool),
+                )
+                .await?
+            )
         }
         "backlinks_doc" => {
             value!(crate::links::backlinks_doc(app.clone(), arg(args, "id")?).await?)

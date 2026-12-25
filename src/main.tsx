@@ -4,7 +4,7 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installClientErrorHooks } from "./lib/diagnostics";
 import "./index.css";
-import { applyDocFont, applyFontSize, applyTheme, useUi } from "./store/ui";
+import { applyFont, applyFontSize, applyTheme, useUi } from "./store/ui";
 import { applyLocale } from "./i18n";
 import { applyPlatform } from "./lib/platform";
 
@@ -15,7 +15,9 @@ const bootUi = useUi.getState();
 applyPlatform();
 applyTheme(bootUi.theme);
 applyFontSize(bootUi.fontSize);
-applyDocFont(bootUi.docFont);
+applyFont("ui", bootUi.uiFont);
+applyFont("doc", bootUi.docFont);
+applyFont("title", bootUi.titleFont);
 applyLocale(bootUi.locale);
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

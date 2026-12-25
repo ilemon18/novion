@@ -69,6 +69,7 @@ pub async fn complete(
     on_text: &(dyn Fn(String) + Send + Sync),
 ) -> AppResult<ModelTurn> {
     match provider.kind {
+        ProviderKind::LocalCli => super::cli::complete(provider, system, messages, tools).await,
         ProviderKind::OpenAiCompatible => {
             openai::complete(provider, system, messages, tools, on_text).await
         }
@@ -81,6 +82,7 @@ pub async fn complete(
 
 pub async fn list_models(provider: &ProviderRecord) -> AppResult<Vec<String>> {
     match provider.kind {
+        ProviderKind::LocalCli => Ok(provider.models.clone()),
         ProviderKind::OpenAiCompatible => openai::list_models(provider).await,
         ProviderKind::Anthropic => anthropic::list_models(provider).await,
         ProviderKind::Gemini => gemini::list_models(provider).await,

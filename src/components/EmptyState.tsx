@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileText, Folder, NotebookPen, Plus, Search, Zap } from "lucide-react";
+import { FileText, Folder, Plus, Search, Zap } from "lucide-react";
 import { isTrashed, useWorkspace } from "@/store/workspace";
 import { useUi } from "@/store/ui";
 import { canHostChildren, parentForNewNode } from "@/lib/tree-targets";
@@ -38,7 +38,6 @@ export function EmptyState() {
   const children = useWorkspace(s => folder ? s.children[folder.id] : undefined) ?? [];
   const docs = children.filter(id => nodes[id]?.kind === "doc").length;
   const hasDocs = Object.values(nodes).some(n => n.kind === "doc" && !isTrashed(nodes, n.id));
-  const Icon = folder ? Folder : NotebookPen;
   const actions = [
     { id: "doc.new", icon: Plus, label: t("New document"), run: () => void useWorkspace.getState().createDoc(parentForNewNode(nodes, selected)) },
     { id: "quick.open", icon: Zap, label: t("Quick switcher"), run: () => useUi.getState().setQuickOpen(true) },
@@ -47,13 +46,21 @@ export function EmptyState() {
   return (
     <div className="scroller flex h-full min-w-0 flex-1 overflow-y-auto px-5 py-12">
       <section className="m-auto w-full min-w-0 max-w-sm">
-        <Icon className="mb-4 size-9 rounded-xl bg-brand-soft p-2 text-brand" />
-        <h1 className="mb-2 truncate text-xl font-semibold tracking-tight">{folder?.name || (hasDocs ? "Novion" : t("No notes yet"))}</h1>
+        {folder ? <Folder className="mb-4 size-10 rounded-xl bg-brand-soft p-2 text-brand" /> : (
+          <svg viewBox="0 0 72 64" className="mb-5 w-16 text-brand" aria-hidden="true">
+            <rect x="7" y="12" width="38" height="46" rx="6" transform="rotate(-12 26 35)" fill="currentColor" opacity=".18" />
+            <path d="M24 8h22l12 12v32a5 5 0 0 1-5 5H24a5 5 0 0 1-5-5V13a5 5 0 0 1 5-5Z" className="fill-background" stroke="currentColor" strokeWidth="2" />
+            <path d="M46 8v12h12M29 43V27l15 16V27" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+            <path d="M61 1q1 9 10 10-9 1-10 10-1-9-10-10 9-1 10-10" fill="currentColor" />
+          </svg>
+        )}
+        <h1 className="mb-2 break-words text-2xl font-semibold tracking-tight">{folder?.name || (hasDocs ? t("Welcome back to Novion") : t("No notes yet"))}</h1>
+        {!folder && hasDocs && <p className="text-sm text-muted-foreground">{t("Start a new idea or pick up where you left off.")}</p>}
         {folder && <p className="text-sm text-muted-foreground">{t("{folders} folders · {docs} notes", { folders: children.length - docs, docs })}</p>}
-        <div className="mt-5 space-y-1">
+        <div className="mt-6 space-y-1.5">
           {actions.slice(0, hasDocs ? 3 : 1).map(action => (
             <button key={action.id} onClick={action.run}
-              className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[13px] font-medium first:bg-brand-soft first:text-brand hover:bg-accent first:hover:bg-brand/15">
+              className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[13px] font-medium first:bg-brand-soft first:text-foreground hover:bg-accent first:hover:bg-brand/15">
               <action.icon className="size-4" />{action.label}
               <kbd className="ml-auto text-xs">{shortcutHint(action.id)}</kbd>
             </button>

@@ -151,7 +151,7 @@ export function FindBar({ editor, onClose, initialQuery = "" }: Props) {
   };
 
   return (
-    <div className="anim-menu absolute right-2 top-2 z-40 flex max-w-[calc(100%-1rem)] flex-col gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 shadow-popover">
+    <div className="anim-menu absolute right-[calc(0.5rem+var(--agent-space,0px))] top-2 z-40 flex max-w-[calc(100%-1rem-var(--agent-space,0px))] flex-col gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 shadow-popover">
       <div className="flex items-center gap-1">
         <input
           ref={inputRef}

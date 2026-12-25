@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flattenTree, useWorkspace, type TreeNode } from "@/store/workspace";
 import { useUi } from "@/store/ui";
 import { useAutoHideScrollbar } from "@/lib/use-auto-hide-scrollbar";
-import { TreeRow, type DropZone } from "./TreeRow";
+import { ROW_H, TreeRow, type DropZone } from "./TreeRow";
 import { buildNodeActions } from "./node-actions";
 import { NodeContextMenu, type NodeMenuRequest } from "./NodeContextMenu";
 import { useT } from "@/i18n";
 
-const ROW_H = 30;
 const VIRTUALIZE_OVER = 200;
 /** how long a collapsed folder has to be hovered during a drag to open it */
 const EXPAND_HOVER_MS = 600;

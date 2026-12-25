@@ -172,7 +172,10 @@ pub fn copy_tree<'a>(
 
 /// Moves `dir` out of the way so a switch never destroys data.
 async fn backup_dir(dir: &Path, tag: &str) -> AppResult<Option<PathBuf>> {
-    if !tokio::fs::try_exists(dir).await.unwrap_or(false) {
+    if !tokio::fs::try_exists(dir)
+        .await
+        .map_err(|e| AppError::io("检查备份目录失败", e))?
+    {
         return Ok(None);
     }
     let Some(parent) = dir.parent() else {
@@ -183,12 +186,18 @@ async fn backup_dir(dir: &Path, tag: &str) -> AppResult<Option<PathBuf>> {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "Novion".to_string());
     let target = parent.join(format!("{base}.backup-{tag}-{}", now_ms()));
-    if tokio::fs::rename(dir, &target).await.is_ok() {
-        return Ok(Some(target));
-    }
-    // cross-volume fallback: copy and leave the original in place
-    copy_tree(dir, &target).await?;
+    tokio::fs::rename(dir, &target)
+        .await
+        .map_err(|e| AppError::io("备份工作区失败", e))?;
     Ok(Some(target))
+}
+
+async fn restore_switch_backup(root: &Path, backup: &Path) -> AppResult<()> {
+    // Preserve a partially copied destination for inspection.
+    backup_dir(root, "incomplete").await?;
+    tokio::fs::rename(backup, root)
+        .await
+        .map_err(|e| AppError::io(&format!("恢复工作区失败，备份位于 {}", backup.display()), e))
 }
 
 // ------------------------------------------------------------------- merge
@@ -534,56 +543,72 @@ pub async fn set_storage<R: Runtime>(
 
     let mut stats = SwitchStats::default();
 
-    // step 2: the target holds no workspace yet — a plain copy has no conflicts
-    if !ready(&to_root).await {
-        emit(&app, "copy", 0, 1);
-        copy_tree(&from_root, &to_root).await?;
-        stats.docs_copied = count_docs(&to_root).await;
-        emit(&app, "copy", 1, 1);
-    } else {
-        // step 3: both sides carry data — follow the user's choice
-        match mode {
-            SwitchMode::UseTarget => {
-                stats.backup_path = backup_dir(&from_root, "before-switch")
-                    .await?
-                    .map(|p| p.to_string_lossy().to_string());
-            }
-            SwitchMode::KeepLocal => {
-                stats.backup_path = backup_dir(&to_root, "before-switch")
-                    .await?
-                    .map(|p| p.to_string_lossy().to_string());
-                to.ensure_dirs().await?;
-                copy_tree(&from_root, &to_root).await?;
-                stats.docs_copied = count_docs(&to_root).await;
-            }
-            SwitchMode::Merge => {
-                // keep the target manifest around before the merge rewrites it
-                let manifest = to_root.join("workspace.json");
-                if tokio::fs::try_exists(&manifest).await.unwrap_or(false) {
-                    let backup = to_root.join(format!("workspace.backup-{}.json", now_ms()));
-                    let _ = tokio::fs::copy(&manifest, &backup).await;
+    let mut moved = None;
+    let mut adopt = false;
+    let result = async {
+        // step 2: the target holds no workspace yet — a plain copy has no conflicts
+        if !tokio::fs::try_exists(to.workspace_file())
+            .await
+            .map_err(|e| AppError::io("检查工作区失败", e))?
+            && !tokio::fs::try_exists(to.workspace_backup_file())
+                .await
+                .map_err(|e| AppError::io("检查备份失败", e))?
+        {
+            emit(&app, "copy", 0, 1);
+            copy_tree(&from_root, &to_root).await?;
+            stats.docs_copied = count_docs(&to_root).await;
+            emit(&app, "copy", 1, 1);
+        } else {
+            // step 3: both sides carry data — follow the user's choice
+            match mode {
+                SwitchMode::UseTarget => {
+                    adopt = true;
                 }
-                let merged = merge_into(&app, &from, &to).await?;
-                stats.docs_copied = merged.docs_copied;
-                stats.docs_merged = merged.docs_merged;
-                stats.copies_renamed = merged.copies_renamed;
-                stats.assets_copied = merged.assets_copied;
+                SwitchMode::KeepLocal => {
+                    moved = backup_dir(&to_root, "before-switch").await?;
+                    to.ensure_dirs().await?;
+                    copy_tree(&from_root, &to_root).await?;
+                    stats.docs_copied = count_docs(&to_root).await;
+                }
+                SwitchMode::Merge => {
+                    // keep the target manifest around before the merge rewrites it
+                    let manifest = to_root.join("workspace.json");
+                    if tokio::fs::try_exists(&manifest).await.unwrap_or(false) {
+                        let backup = to_root.join(format!("workspace.backup-{}.json", now_ms()));
+                        let _ = tokio::fs::copy(&manifest, &backup).await;
+                    }
+                    let merged = merge_into(&app, &from, &to).await?;
+                    stats.docs_copied = merged.docs_copied;
+                    stats.docs_merged = merged.docs_merged;
+                    stats.copies_renamed = merged.copies_renamed;
+                    stats.assets_copied = merged.assets_copied;
+                }
             }
         }
-    }
 
-    // step 4: persist the choice, widen the asset scope, hand back the tree
-    config::set(&app, target)?;
-    app.asset_protocol_scope()
-        .allow_directory(&to_root, true)
-        .map_err(|e| AppError::new("asset_scope", format!("放行资源目录失败：{e}")))?;
+        // Validate and grant access while the old route is still usable.
+        let ws = workspace::ensure_at(to, None).await?;
+        app.asset_protocol_scope()
+            .allow_directory(&to_root, true)
+            .map_err(|e| AppError::new("asset_scope", format!("放行资源目录失败：{e}")))?;
 
-    // a freshly created target may have no manifest yet (or an old one without
-    // the system folders); make sure the switched-to tree is usable
-    let mut ws = workspace::load(&to).await?;
-    if workspace::ensure_builtin(&mut ws) {
-        workspace::save(&to, &mut ws).await?;
+        if adopt {
+            moved = backup_dir(&from_root, "before-switch").await?;
+        }
+        config::set(&app, target).await?;
+        Ok::<_, AppError>(ws)
     }
+    .await;
+    let ws = match result {
+        Ok(ws) => ws,
+        Err(err) => {
+            if let Some(backup) = moved {
+                restore_switch_backup(if adopt { &from_root } else { &to_root }, &backup).await?;
+            }
+            return Err(err);
+        }
+    };
+    stats.backup_path = moved.map(|p| p.to_string_lossy().into_owned());
     Ok(SwitchResult {
         storage: target,
         root: to_root.to_string_lossy().to_string(),
@@ -600,13 +625,11 @@ pub async fn use_local_storage<R: Runtime>(app: AppHandle<R>) -> AppResult<Switc
     let local = local_root(&app)?;
     let paths = Paths::new(local.clone());
     paths.ensure_dirs().await?;
-    config::set(&app, Storage::Local)?;
+    let ws = workspace::ensure_at(paths, None).await?;
     app.asset_protocol_scope()
         .allow_directory(&local, true)
         .map_err(|e| AppError::new("asset_scope", format!("放行资源目录失败：{e}")))?;
-    // Use the normal first-run path: an empty local folder gets the welcome note
-    // instead of an unusable blank workspace.
-    let ws = workspace::ensure_workspace(app.clone(), None).await?;
+    config::set(&app, Storage::Local).await?;
     Ok(SwitchResult {
         storage: Storage::Local,
         root: local.to_string_lossy().to_string(),
@@ -632,4 +655,29 @@ pub async fn reveal_storage_folder<R: Runtime>(app: AppHandle<R>) -> AppResult<(
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| AppError::wrap("打开数据目录失败", e))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn rollback_preserves_original_after_partial_copy() {
+        let parent = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = parent.join("notes");
+        tokio::fs::create_dir_all(&root).await.unwrap();
+        tokio::fs::write(root.join("workspace.json"), b"original")
+            .await
+            .unwrap();
+        let backup = backup_dir(&root, "before-switch").await.unwrap().unwrap();
+        tokio::fs::create_dir(&root).await.unwrap();
+        tokio::fs::write(root.join("workspace.json"), b"partial")
+            .await
+            .unwrap();
+        restore_switch_backup(&root, &backup).await.unwrap();
+        assert_eq!(
+            tokio::fs::read(root.join("workspace.json")).await.unwrap(),
+            b"original"
+        );
+        tokio::fs::remove_dir_all(parent).await.unwrap();
+    }
 }

@@ -25,7 +25,7 @@ export function AgentSection() {
   const enabled = useUi((s) => s.features.agent);
   const setFeature = useUi((s) => s.setFeature);
   const notify = useUi((s) => s.notify);
-  const [view, setView] = useState<AgentStateView | null>(null);
+  const view = useAgent((s) => s.view);
   const [found, setFound] = useState<AgentDiscoveredProvider[]>([]);
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -44,24 +44,17 @@ export function AgentSection() {
     setScanning(true);
     setError(null);
     try {
-      setFound(await api.agentScanProviders());
+      const [items] = await Promise.all([api.agentScanProviders(), useAgent.getState().loadView()]);
+      const local = useAgent.getState().view?.providers.filter((p) => p.kind === "local_cli");
+      setFound(items.filter((item) =>
+        item.source !== "cli_setup" ||
+        !local?.some((p) => p.id === item.candidateId.replace("cli:", "local:")),
+      ));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setScanning(false);
     }
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    void api.agentGetState().then((next) => {
-      if (alive) setView(next);
-    }).catch((err) => {
-      if (alive) setError(errorMessage(err));
-    });
-    return () => {
-      alive = false;
-    };
   }, []);
 
   useEffect(() => {
@@ -73,8 +66,7 @@ export function AgentSection() {
     setBusy(key);
     setError(null);
     try {
-      setView(await action());
-      void useAgent.getState().loadView();
+      useAgent.setState({ view: await action() });
       return true;
     } catch (err) {
       setError(errorMessage(err));
@@ -111,6 +103,7 @@ export function AgentSection() {
   };
 
   const editProvider = (provider: NonNullable<AgentStateView["providers"]>[number]) => {
+    if (provider.kind === "local_cli") return;
     setEditId(provider.id);
     setOriginalEndpoint(`${provider.kind}|${provider.baseUrl}`);
     setName(provider.name);
@@ -255,6 +248,25 @@ export function AgentSection() {
           {!!view?.providers.length && (
             <div className="mt-3 space-y-2">
               {view.providers.map((provider) => {
+                if (provider.kind === "local_cli") {
+                  const selected = provider.id === view.defaultProviderId;
+                  return (
+                    <div key={provider.id} className="flex items-center justify-between rounded-lg border border-border/70 p-3">
+                      <div>
+                        <span className="text-[12.5px] font-medium">{provider.name}</span>
+                        <p className="text-xs text-muted-foreground">{t("This CLI may send note content to its configured model provider.")}</p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant={selected ? "ghost" : "outline"}
+                        disabled={selected || !!busy}
+                        onClick={() => void run(provider.id, () => api.agentSetDefaultModel(provider.id, "default"))}
+                      >
+                        {selected ? t("Default") : t("Use")}
+                      </Button>
+                    </div>
+                  );
+                }
                 const models = Array.from(new Set([
                   ...provider.models,
                   ...(provider.defaultModel ? [provider.defaultModel] : []),
@@ -355,7 +367,7 @@ export function AgentSection() {
             </div>
           )}
 
-          {!scanning && !found.length && (
+          {!scanning && !found.length && !view?.providers.length && (
             <div className="mt-4 rounded-lg border border-dashed border-border px-3 py-4 text-[11.5px] leading-relaxed text-muted-foreground">
               {t("No existing configuration found. Add a custom provider, or restart Novion after setting a supported API key environment variable.")}
             </div>

@@ -591,6 +591,7 @@ mod tests {
             node
         };
         let ws = Workspace {
+            workspace_id: uuid::Uuid::new_v4().to_string(),
             version: 1,
             rev: 0,
             updated_at: 3,

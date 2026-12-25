@@ -98,10 +98,29 @@ describe("Novion Paper theme", () => {
       "--font-doc",
       DOC_FONT_STACKS.literata,
     );
-    expect(root.style.setProperty).toHaveBeenCalledWith(
-      "--font-ui",
-      DOC_FONT_STACKS.literata,
-    );
+    expect(root.style.setProperty).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps inherited fonts independent after a restart", async () => {
+    const storage = memoryStorage({ "novion:doc-font": "inter" });
+    const { useUi } = await loadUi(storage);
+    expect(useUi.getState()).toMatchObject({ uiFont: "inter", titleFont: "inter" });
+    useUi.getState().setDocFont("serif");
+    useUi.getState().setTitleFont("newsreader");
+    const next = await loadUi(storage);
+    expect(next.useUi.getState()).toMatchObject({
+      uiFont: "inter", titleFont: "newsreader", docFont: "serif",
+    });
+  });
+
+  it("restores a scheme independently of display mode", async () => {
+    const storage = memoryStorage({ "novion:color-scheme": "obsolete" });
+    const { useUi } = await loadUi(storage);
+    expect(useUi.getState().scheme).toBe("Paper");
+    useUi.getState().setScheme("Linen");
+    const next = await loadUi(storage);
+    next.applyTheme("dark");
+    expect(root.dataset.scheme).toBe("Linen");
   });
 
   it("falls back to the system font for an unknown stored font", async () => {

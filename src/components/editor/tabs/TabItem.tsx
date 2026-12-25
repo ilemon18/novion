@@ -102,8 +102,8 @@ function TabItemImpl({
       className={cn(
         "group relative flex h-8 min-w-[124px] max-w-[200px] flex-none cursor-grab select-none items-center gap-1.5 rounded-md border px-2 text-[12.5px] outline-none transition-[color,background-color,border-color,opacity] duration-100 active:cursor-grabbing",
         active
-          ? "border-border bg-background text-foreground shadow-sm"
-          : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          ? "border-transparent bg-background font-medium text-foreground shadow-sm"
+          : "border-transparent text-muted-foreground hover:bg-sidebar-hover hover:text-foreground",
         "focus-visible:ring-2 focus-visible:ring-ring/35",
         dragging && "opacity-50",
       )}
@@ -154,15 +154,13 @@ function TabItemImpl({
           }}
           className={cn(
             "-mr-0.5 flex size-[22px] shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-[color,background-color,opacity] duration-100 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40",
-            active ? "opacity-85" : "opacity-60 group-hover:opacity-100",
+            active ? "opacity-85" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
           )}
         >
           <X className="size-3.5" />
         </button>
       )}
-      {active && (
-        <span className="pointer-events-none absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-brand" />
-      )}
+      {!active && <span aria-hidden className="absolute -right-[3px] h-3.5 w-px bg-border" />}
     </div>
   );
 }

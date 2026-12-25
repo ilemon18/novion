@@ -12,6 +12,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
+use futures_util::{stream, StreamExt};
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
@@ -214,65 +215,80 @@ fn readable_context(raw: &str, at: usize) -> String {
         .collect()
 }
 
-/// Documents that link to `id`, newest first.
+/// Documents that link to `id`, ordered by title.
 #[tauri::command]
 pub async fn backlinks_doc<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<Vec<Backlink>> {
     let paths = Paths::new(workspace_root(&app)?);
     let ws = crate::workspace::load_shared(&paths).await?;
 
-    // borrowed names: the map is only read, so cloning every title (and every
-    // id) of the workspace on each open was pure churn
-    let titles: HashMap<&str, (&str, u64)> = ws
+    let nodes: HashMap<_, _> = ws.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let candidates = ws
         .nodes
         .iter()
-        .filter(|n| n.kind == NodeKind::Doc && !crate::workspace::in_trash(&ws.nodes, &n.id))
-        .map(|n| (n.id.as_str(), (n.name.as_str(), n.updated_at)))
-        .collect();
-
-    let mut out: Vec<Backlink> = Vec::new();
-    for (doc_id, (title, _)) in titles.iter() {
-        if *doc_id == id {
-            continue;
-        }
-        let Ok(file) = paths.doc_file(doc_id) else {
-            continue;
-        };
-        let Ok(meta) = tokio::fs::metadata(&file).await else {
-            continue;
-        };
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let len = meta.len();
-
-        let snippet = match cache()
-            .lock()
-            .ok()
-            .and_then(|c| c.probe(doc_id, mtime, len, &id))
-        {
-            Some(found) => found,
-            None => {
-                let raw = tokio::fs::read_to_string(&file).await.unwrap_or_default();
-                let (targets, snippets) = scan_links(&raw);
-                if let Ok(mut guard) = cache().lock() {
-                    guard.insert(doc_id.to_string(), mtime, len, targets, snippets.clone());
-                }
-                snippets.get(&id).cloned()
+        .filter(|n| {
+            if n.kind != NodeKind::Doc || n.id == id {
+                return false;
             }
-        };
+            let mut cursor = Some(*n);
+            for _ in 0..=128 {
+                let Some(node) = cursor else {
+                    return true;
+                };
+                if node.trashed_at.is_some() || node.builtin == Some(crate::models::Builtin::Trash)
+                {
+                    return false;
+                }
+                cursor = node
+                    .parent_id
+                    .as_deref()
+                    .and_then(|p| nodes.get(p).copied());
+            }
+            false
+        })
+        .filter_map(|n| Some((paths.doc_file(&n.id).ok()?, n.id.clone(), n.name.clone())))
+        .collect::<Vec<_>>();
 
-        if let Some(context) = snippet {
-            out.push(Backlink {
-                id: doc_id.to_string(),
-                title: title.to_string(),
-                context,
-            });
-        }
-    }
+    let mut out: Vec<_> = stream::iter(candidates)
+        .map(|(file, doc_id, title)| {
+            let id = &id;
+            async move {
+                let key = file.to_string_lossy();
+                let meta = tokio::fs::metadata(&file).await.ok()?;
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let len = meta.len();
 
+                let snippet = match cache()
+                    .lock()
+                    .ok()
+                    .and_then(|c| c.probe(&key, mtime, len, id))
+                {
+                    Some(found) => found,
+                    None => {
+                        let raw = tokio::fs::read_to_string(&file).await.ok()?;
+                        let (targets, snippets) = scan_links(&raw);
+                        if let Ok(mut guard) = cache().lock() {
+                            guard.insert(key.into_owned(), mtime, len, targets, snippets.clone());
+                        }
+                        snippets.get(id).cloned()
+                    }
+                };
+
+                snippet.map(|context| Backlink {
+                    id: doc_id,
+                    title,
+                    context,
+                })
+            }
+        })
+        .buffer_unordered(8)
+        .filter_map(|item| async move { item })
+        .collect()
+        .await;
     out.sort_by_key(|a| a.title.to_lowercase());
     Ok(out)
 }

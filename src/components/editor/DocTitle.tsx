@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { useImeSafeInput } from "@/lib/use-ime-safe-input";
+import { useUi } from "@/store/ui";
 import { useT } from "@/i18n";
 
 interface Props {
@@ -29,6 +30,8 @@ interface Props {
  */
 export function DocTitle({ value, onChange, onCommit, onEnter, onBlur, inputRef }: Props) {
   const t = useT();
+  const titleFont = useUi(s => s.titleFont);
+  const fontSize = useUi(s => s.fontSize);
   const field = useImeSafeInput({
     initialValue: value,
     onChange: (next) => onChange(next),
@@ -68,13 +71,17 @@ export function DocTitle({ value, onChange, onCommit, onEnter, onBlur, inputRef 
       fit();
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => {
+      ro.disconnect();
+      document.fonts.removeEventListener("loadingdone", fit);
+    };
   }, [inputRef]);
 
   // the draft grows or shrinks: refit without touching the observer
   useLayoutEffect(() => {
     fitRef.current();
-  }, [field.draft, value]);
+  }, [field.draft, value, titleFont, fontSize]);
 
   return (
     <textarea
@@ -97,7 +104,7 @@ export function DocTitle({ value, onChange, onCommit, onEnter, onBlur, inputRef 
       }}
       placeholder={t("Untitled")}
       spellCheck={false}
-      className="block w-full resize-none overflow-hidden whitespace-pre-wrap break-words selectable bg-transparent text-[length:var(--doc-title-size)] font-semibold leading-[1.22] tracking-[-0.022em] text-foreground outline-none [font-family:var(--font-doc)] placeholder:text-muted-foreground/40"
+      className="block w-full resize-none overflow-hidden whitespace-pre-wrap break-words selectable bg-transparent text-[length:var(--doc-title-size)] font-semibold leading-[1.22] tracking-[-0.022em] text-foreground outline-none [font-family:var(--font-title)] placeholder:text-muted-foreground/40"
     />
   );
 }

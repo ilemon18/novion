@@ -36,7 +36,7 @@ export function SlashMenu() {
 
   return (
     <div
-      className="anim-menu fixed z-50 overflow-hidden rounded-lg border border-border bg-popover shadow-popover"
+      className="anim-menu fixed z-50 overflow-hidden rounded-xl border border-border bg-popover shadow-popover"
       style={{ left, top, width: MENU_W }}
       onMouseDown={(e) => e.preventDefault()}
     >

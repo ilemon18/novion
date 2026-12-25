@@ -317,28 +317,77 @@ async fn empty_for(paths: &Paths, id: &str) -> DocFile {
 /// recover from a partially copied workspace); an existing file that does not
 /// parse is a hard error, never an empty editable body.
 pub(crate) async fn read_doc_at(paths: &Paths, id: &str) -> AppResult<DocFile> {
+    Ok(snapshot_at(paths, id).await?.doc)
+}
+
+#[derive(serde::Serialize)]
+pub struct DocumentSnapshot {
+    doc: DocFile,
+    stamp: DocStamp,
+}
+
+async fn snapshot_at(paths: &Paths, id: &str) -> AppResult<DocumentSnapshot> {
     let file = paths.doc_file(id)?;
-    let bytes = match tokio::fs::read(&file).await {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(empty_for(paths, id).await),
-        Err(e) => return Err(AppError::io(&format!("读取文档 {id} 失败"), e)),
-    };
-    let doc = serde_json::from_slice::<DocFile>(&bytes).map_err(|e| doc_corrupt(id, e))?;
-    if let Ok(meta) = tokio::fs::metadata(&file).await {
+    for _ in 0..3 {
+        let before = match tokio::fs::metadata(&file).await {
+            Ok(meta) => file_stamp(&meta),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(DocumentSnapshot {
+                    doc: empty_for(paths, id).await,
+                    stamp: DocStamp {
+                        exists: false,
+                        mtime_ms: 0,
+                        len: 0,
+                        digest: None,
+                    },
+                })
+            }
+            Err(e) => return Err(AppError::io("读取文档信息失败", e)),
+        };
+        let bytes = tokio::fs::read(&file)
+            .await
+            .map_err(|e| AppError::io("读取文档失败", e))?;
+        let meta = tokio::fs::metadata(&file)
+            .await
+            .map_err(|e| AppError::io("读取文档信息失败", e))?;
         let (mtime_ms, len) = file_stamp(&meta);
+        if before != (mtime_ms, len) || len != bytes.len() as u64 {
+            continue;
+        }
+        let doc: DocFile = serde_json::from_slice(&bytes).map_err(|e| doc_corrupt(id, e))?;
+        let digest = content_digest(&doc.content);
         remember_meta(
             paths,
             id,
             DocMeta {
                 created_at: doc.created_at,
                 asset_refs: assets::collect_asset_refs(&doc.content),
-                digest: content_digest(&doc.content),
+                digest: digest.clone(),
                 len,
                 mtime_ms,
             },
         );
+        return Ok(DocumentSnapshot {
+            doc,
+            stamp: DocStamp {
+                exists: true,
+                mtime_ms,
+                len,
+                digest: Some(digest),
+            },
+        });
     }
-    Ok(doc)
+    Err(doc_conflict())
+}
+
+#[tauri::command]
+pub async fn read_doc_snapshot<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> AppResult<DocumentSnapshot> {
+    let paths = Paths::new(workspace_root(&app)?);
+    let _guard = lock_doc(&paths, &id).await;
+    snapshot_at(&paths, &id).await
 }
 
 #[tauri::command]
@@ -391,20 +440,17 @@ pub(crate) async fn save_doc_at(paths: &Paths, req: SaveRequest<'_>) -> AppResul
     // body is unchanged we still keep this parse for the backup/history path.
     let mut current_doc: Option<(DocFile, Vec<u8>)> = None;
 
-    if !req.force && req.base_mtime_ms.unwrap_or(0) != 0 {
+    if !req.force && req.base_mtime_ms == Some(0) && req.base_len == Some(0) && stamp.is_some() {
+        return Err(doc_conflict());
+    }
+    if !req.force && (req.base_mtime_ms.unwrap_or(0) != 0 || req.base_digest.is_some()) {
         match stamp {
             None => return Err(doc_deleted(req.id)),
             Some(current) => {
                 let stamp_changed =
                     stamp_conflict(req.base_mtime_ms.unwrap_or(0), req.base_len, current);
-                // Even when mtime+len happen to match, a cached digest that
-                // disagrees with the editor's one is a real body change.
-                let digest_changed_same_stamp = !stamp_changed
-                    && req.base_digest.as_ref().is_some_and(|base| {
-                        known.as_ref().is_some_and(|meta| meta.digest != *base)
-                    });
-
-                if stamp_changed {
+                // External writes can preserve both length and mtime.
+                if stamp_changed || req.base_digest.is_some() {
                     // A stamp change is benign when the disk body still hashes
                     // to what the editor loaded: iCloud touch, title mirror,
                     // backup tool, identical rewrite, or our own previous save
@@ -425,8 +471,6 @@ pub(crate) async fn save_doc_at(paths: &Paths, req: SaveRequest<'_>) -> AppResul
                     if !same_body {
                         return Err(doc_conflict());
                     }
-                } else if digest_changed_same_stamp {
-                    return Err(doc_conflict());
                 }
             }
         }
@@ -864,6 +908,43 @@ mod tests {
         next.base_digest = Some(first.digest.clone());
         let saved = save_doc_at(&paths, next).await.unwrap();
         assert_ne!(saved.digest, first.digest, "the new body should be written");
+    }
+
+    #[tokio::test]
+    async fn snapshot_rejects_equal_stamp_external_edit() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        save_doc_at(&paths, request("d_a", "A", body("one")))
+            .await
+            .unwrap();
+        let file = paths.doc_file("d_a").unwrap();
+        let time = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let DocumentSnapshot { mut doc, stamp } = snapshot_at(&paths, "d_a").await.unwrap();
+        assert_eq!(stamp.digest, Some(content_digest(&doc.content)));
+        doc.content = body("two");
+        write_json_atomic(&file, &doc).await.unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        assert_eq!(
+            file_stamp(&std::fs::metadata(&file).unwrap()),
+            (stamp.mtime_ms, stamp.len)
+        );
+        let mut next = request("d_a", "A", body("mine"));
+        next.base_mtime_ms = Some(stamp.mtime_ms);
+        next.base_len = Some(stamp.len);
+        next.base_digest = stamp.digest;
+        assert_eq!(
+            save_doc_at(&paths, next).await.unwrap_err().code,
+            "doc_conflict"
+        );
+        assert_eq!(
+            read_doc_at(&paths, "d_a").await.unwrap().content,
+            body("two")
+        );
     }
 
     #[tokio::test]

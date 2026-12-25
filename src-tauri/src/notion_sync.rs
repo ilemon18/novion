@@ -1049,13 +1049,19 @@ async fn sync_folder<R: Runtime>(
     Ok(Some(page_id))
 }
 
-async fn prepare_blocks<R: Runtime>(ctx: &mut Ctx<'_, R>, content: &Value) -> Vec<BlockNode> {
+async fn prepare_blocks<R: Runtime>(
+    ctx: &mut Ctx<'_, R>,
+    content: &Value,
+) -> (Vec<BlockNode>, bool) {
     let mut blocks = notion_blocks::convert_doc(content);
     let mut refs = Vec::new();
     collect_asset_refs(&blocks, &mut refs);
     ctx.uploads.upload_all(ctx.client, ctx.paths, &refs).await;
     apply_asset_results(&mut blocks, &ctx.uploads);
-    blocks
+    let complete = refs
+        .iter()
+        .all(|r| matches!(ctx.uploads.done.get(r), Some(Some(_))));
+    (blocks, complete)
 }
 
 async fn create_doc_page<R: Runtime>(
@@ -1069,7 +1075,7 @@ async fn create_doc_page<R: Runtime>(
 ) -> AppResult<()> {
     // Drop a stale or incomplete mapping before creating its replacement.
     ctx.cfg.pages.remove(&node.id);
-    let blocks = prepare_blocks(ctx, content).await;
+    let (blocks, complete) = prepare_blocks(ctx, content).await;
     let page_id = match create_page_healing(ctx.client, notion_parent, title).await {
         Ok(id) => id,
         Err(err) => {
@@ -1102,7 +1108,7 @@ async fn create_doc_page<R: Runtime>(
             title: title.to_string(),
             doc_updated_at,
             synced_at: now_ms(),
-            ok: true,
+            ok: complete,
             local_hash: local_hash.to_string(),
             in_trash: false,
         },
@@ -1227,7 +1233,17 @@ async fn sync_doc<R: Runtime>(
     }
 
     if !rebuild && plan.rewrite_body {
-        let blocks = prepare_blocks(ctx, &doc.content).await;
+        let (blocks, complete) = prepare_blocks(ctx, &doc.content).await;
+        if !complete {
+            link.ok = false;
+            ctx.cfg.pages.insert(node.id.clone(), link);
+            ctx.fail(
+                &node.id,
+                &effective_title,
+                "图片上传失败，已保留远端正文，下次同步重试",
+            );
+            return Ok(());
+        }
         let outcome = async {
             clear_children(ctx.client, &page_id).await?;
             append_tree(ctx.client, &page_id, &blocks).await
@@ -1517,6 +1533,33 @@ fn validate(cfg: &notion::NotionConfig) -> AppResult<()> {
     Ok(())
 }
 
+// Bind approval to the exact workspace, destination and affected remote pages.
+fn cleanup_confirmation(
+    cfg: &notion::NotionConfig,
+    scope: &HashSet<String>,
+) -> Option<(usize, String)> {
+    let mut pages: Vec<_> = cfg
+        .pages
+        .iter()
+        .map(|(id, p)| (id, &p.page_id, p.in_trash))
+        .chain(
+            cfg.folders
+                .iter()
+                .map(|(id, p)| (id, &p.page_id, p.in_trash)),
+        )
+        .filter(|(id, _, trashed)| !trashed && !scope.contains(*id))
+        .map(|(_, page, _)| page)
+        .collect();
+    if pages.len() < 10 {
+        return None;
+    }
+    pages.sort_unstable();
+    Some((
+        pages.len(),
+        content_hash(&json!([cfg.source_id, cfg.parent_page_id, pages])),
+    ))
+}
+
 async fn build_ctx<'a, R: Runtime>(
     app: &'a AppHandle<R>,
     client: &'a NotionClient,
@@ -1526,7 +1569,8 @@ async fn build_ctx<'a, R: Runtime>(
     let cfg = notion::snapshot(app);
     validate(&cfg)?;
     let expected_parent_page_id = cfg.parent_page_id.clone();
-    let ws = workspace::load_shared(paths).await?.as_ref().clone();
+    let ws = workspace::load(paths).await?;
+    validate_source(&cfg, &ws)?;
     let total = scope_nodes(&ws).len();
     Ok(Ctx {
         app,
@@ -1543,16 +1587,36 @@ async fn build_ctx<'a, R: Runtime>(
     })
 }
 
+fn validate_source(cfg: &notion::NotionConfig, ws: &Workspace) -> AppResult<()> {
+    if cfg.source_id.is_empty() || cfg.source_id != ws.workspace_id {
+        return Err(AppError::new(
+            "notion_workspace_changed",
+            "同步已暂停。请确认当前工作区正确，再在设置中重新检查 Notion 目标页面。",
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn notion_sync_docs<R: Runtime>(
     app: AppHandle<R>,
     force: Option<bool>,
+    confirmation: Option<String>,
 ) -> AppResult<SyncStats> {
     let _running = acquire_sync()?;
     let client = NotionClient::from_app(&app)?;
     let paths = Paths::new(workspace_root(&app)?);
     paths.ensure_dirs().await?;
     let mut ctx = build_ctx(&app, &client, &paths, force.unwrap_or(false)).await?;
+    let scope: HashSet<String> = scope_nodes(&ctx.ws).into_iter().map(|n| n.id).collect();
+    if let Some((count, key)) = cleanup_confirmation(&ctx.cfg, &scope) {
+        if confirmation.as_deref() != Some(key.as_str()) {
+            return Err(AppError::new(
+                &format!("notion_cleanup:{key}"),
+                format!("本次同步将把 {count} 个 Notion 页面移入回收站，请核对工作区后确认。"),
+            ));
+        }
+    }
     match prepare_sync_root(&mut ctx).await? {
         RootOutcome::Existing => {}
         RootOutcome::Restored => ctx.stats.root_restored = true,
@@ -1561,10 +1625,6 @@ pub async fn notion_sync_docs<R: Runtime>(
             ctx.stats.root_title = ctx.cfg.parent_page_title.clone();
         }
     }
-    let scope: HashSet<String> = scope_nodes(&ctx.ws)
-        .into_iter()
-        .map(|node| node.id)
-        .collect();
     emit(&app, "folders", 0, ctx.total, "");
     let outcome = async {
         sync_tree(&mut ctx).await?;
@@ -1612,6 +1672,36 @@ async fn finish<R: Runtime>(mut ctx: Ctx<'_, R>) -> AppResult<SyncStats> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_and_unrelated_workspaces_cannot_sync() {
+        let ws = Workspace::default();
+        let mut cfg = notion::NotionConfig::default();
+        assert!(validate_source(&cfg, &ws).is_err());
+        cfg.source_id = ws.workspace_id.clone();
+        assert!(validate_source(&cfg, &ws).is_ok());
+        assert!(validate_source(&cfg, &Workspace::default()).is_err());
+    }
+
+    #[test]
+    fn cleanup_requires_the_same_pages_and_workspace() {
+        let mut cfg = notion::NotionConfig::default();
+        for i in 0..10 {
+            cfg.pages.insert(
+                i.to_string(),
+                PageLink {
+                    page_id: format!("page-{i}"),
+                    ..Default::default()
+                },
+            );
+        }
+        let scope = HashSet::new();
+        let first = cleanup_confirmation(&cfg, &scope).unwrap();
+        assert_eq!(first.0, 10);
+        cfg.source_id = "other".into();
+        assert_ne!(cleanup_confirmation(&cfg, &scope).unwrap(), first);
+        assert!(cleanup_confirmation(&cfg, &HashSet::from(["1".to_string()])).is_none());
+    }
 
     #[tokio::test]
     async fn rejects_a_second_concurrent_sync() {
@@ -1885,6 +1975,7 @@ mod tests {
         );
         trash.builtin = Some(crate::models::Builtin::Trash);
         Workspace {
+            workspace_id: uuid::Uuid::new_v4().to_string(),
             version: 1,
             rev: 0,
             updated_at: 0,
@@ -1918,6 +2009,7 @@ mod tests {
 
     fn nested_workspace() -> Workspace {
         Workspace {
+            workspace_id: uuid::Uuid::new_v4().to_string(),
             version: 1,
             rev: 0,
             updated_at: 0,

@@ -993,7 +993,7 @@ impl NovionMcp {
         &self,
         Parameters(args): Parameters<SyncNotionArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let stats = crate::notion_sync::notion_sync_docs(self.app.clone(), args.force)
+        let stats = crate::notion_sync::notion_sync_docs(self.app.clone(), args.force, None)
             .await
             .map_err(mcp_error)?;
         json_result(stats)

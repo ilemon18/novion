@@ -60,7 +60,7 @@ export type AgentProviderKind = "openai_compatible" | "anthropic" | "gemini";
 export interface AgentProviderSummary {
   id: string;
   name: string;
-  kind: AgentProviderKind;
+  kind: AgentProviderKind | "local_cli";
   baseUrl: string;
   hasApiKey: boolean;
   apiKeyHint: string | null;
@@ -530,6 +530,7 @@ export const api = {
   /** Replaces the tree with a previous snapshot (workspace-level undo/redo). */
   restoreWorkspace: (workspace: Workspace) =>
     workspaceInvoke<Workspace>("restore_workspace", { workspace }),
+  readDocSnapshot: (id: string) => workspaceInvoke<{ doc: DocFile; stamp: DocStamp }>("read_doc_snapshot", { id }),
   readDoc: (id: string) => workspaceInvoke<DocFile>("read_doc", { id }),
   /**
    * `baseMtimeMs` is the file stamp the editor last saw. The backend refuses the
@@ -726,7 +727,7 @@ export const api = {
   notionSetParent: (target: string) => invoke<NotionParent>("notion_set_parent", { target }),
   notionSetAutoSync: (enabled: boolean, intervalDays: NotionAutoSyncInterval) =>
     invoke<NotionState>("notion_set_auto_sync", { enabled, intervalDays }),
-  notionSync: (force = false) => invoke<NotionSyncStats>("notion_sync_docs", { force }),
+  notionSync: (force = false, confirmation?: string) => invoke<NotionSyncStats>("notion_sync_docs", { force, confirmation }),
   /**
    * Newest GitHub release, compared with this build.
    *

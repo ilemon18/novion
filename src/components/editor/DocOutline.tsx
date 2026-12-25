@@ -201,7 +201,7 @@ export function DocOutline({ items, editor, scrollRef, onClose }: Props) {
 
   return (
     <aside className="relative z-30 flex w-[204px] shrink-0 flex-col border-l border-border/70">
-      <div className="flex h-10 shrink-0 items-center gap-1 pl-3 pr-1.5">
+      <div className="flex h-10 shrink-0 items-center gap-1 pl-3 pr-[calc(0.375rem+var(--agent-space,0px))]">
         <span className="flex-1 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
           {t("Outline")}
         </span>

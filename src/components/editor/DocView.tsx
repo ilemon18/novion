@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { formatShortcut } from "@/lib/platform";
-import { absolutizeContent, relativizeContent, serializeContent } from "./doc-content";
+import { absolutizeContent, prepareSnapshot, serializeContent } from "./doc-content";
 import { caretPointInRect } from "./doc-focus";
 import { DocActionButton } from "./DocAction";
 import { DocEditor, type OutlineItem } from "./DocEditor";
@@ -299,7 +299,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
           const saved = await api.saveDoc(
             docId,
             titleSnapshot.trim() || "Untitled",
-            relativizeContent(serializeContent(snapshot), rootRef.current),
+            prepareSnapshot(snapshot, rootRef.current),
             base.mtimeMs,
             base.len,
             base.digest,
@@ -409,8 +409,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
         blockedRef.current = false;
         conflictRef.current = false;
         setLoadError(null);
-        const doc = await api.readDoc(docId);
-        const stamp = await api.docStamp(docId);
+        const { doc, stamp } = await api.readDocSnapshot(docId);
         if (!alive) return;
         stampRef.current = {
           mtimeMs: stamp.mtimeMs,
@@ -622,7 +621,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       const saved = await api.saveDoc(
         docId,
         titleRef.current.trim() || "Untitled",
-        relativizeContent(serializeContent(snapshot), rootRef.current),
+        prepareSnapshot(snapshot, rootRef.current),
         undefined,
         undefined,
         undefined,
@@ -681,7 +680,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       const res = await api.duplicateDoc(
         docId,
         `${name}${suffix}`,
-        relativizeContent(serializeContent(snapshot), rootRef.current),
+        prepareSnapshot(snapshot, rootRef.current),
       );
       useWorkspace.getState().apply(res.workspace);
       if (saveQueue.details(docKey).draft !== snapshot || titleRef.current !== originalTitle) {
@@ -726,7 +725,12 @@ export default function DocView({ docId, active = true }: { docId: string; activ
 
   return (
     <div className="flex h-full min-w-0 flex-1">
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      <div
+        className={cn(
+          "relative flex min-w-0 flex-1 flex-col",
+          (commentsOpen || outlineVisible) && "[--agent-space:0px]",
+        )}
+      >
         {active && findOpen && (
           <FindBar
             key={findSeed ?? "manual"}
@@ -743,8 +747,10 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             empty parts of the strip remain draggable. */}
         <div
           className={cn(
-            "pointer-events-none absolute inset-x-0 top-0 z-30 flex h-[42px] min-w-0 items-center gap-3 bg-background px-5",
-            active && findOpen && "pr-[340px]",
+            "pointer-events-none absolute inset-x-0 top-0 z-30 flex h-[42px] min-w-0 items-center gap-3 border-b border-border/50 bg-background pl-5",
+            active && findOpen
+              ? "pr-[calc(340px+var(--agent-space,0px))]"
+              : "pr-[calc(1.25rem+var(--agent-space,0px))]",
             focusMode && "hidden",
           )}
         >
@@ -823,7 +829,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
             <div
               className={cn(
                 "mx-auto w-full px-[clamp(16px,3vw,36px)] pb-[18vh]",
-                focusMode ? "max-w-[720px] pt-12" : "max-w-[860px] pt-[46px]",
+                focusMode ? "reading-mode max-w-[720px] pt-12" : "max-w-[860px] pt-14",
                 active && findOpen && "pt-24",
               )}
             >
@@ -1025,7 +1031,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                 }}
               />
 
-              <div ref={bodyRef} className="pt-3">
+              <div ref={bodyRef} className="pt-5">
                 {isLoaded && loaded ? (
                   <DocEditor
                     key={`${docId}:${revision}`}

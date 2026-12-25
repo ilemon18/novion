@@ -79,11 +79,12 @@ export default function DocTabHost({
   }, [docId, recent, visibleIds]);
 
   const empty = !docId;
+  const showTabs = visibleIds.length > 0 && !focusMode;
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      {visibleIds.length > 0 && !focusMode && <TabBar ids={visibleIds} activeId={docId} />}
-      <div className="relative min-h-0 min-w-0 flex-1">
+      {showTabs && <TabBar ids={visibleIds} activeId={docId} />}
+      <div className={cn("relative flex min-h-0 min-w-0 flex-1", !focusMode && "workspace-page", showTabs && "[--agent-space:0px]")}>
         {liveIds.map((id) => {
           const active = id === docId;
           return (

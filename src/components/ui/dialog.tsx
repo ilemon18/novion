@@ -20,8 +20,7 @@ export interface DialogContentProps
  * entrance animation would then overwrite — that is what made panels fly in from
  * the bottom-right corner).
  *
- * The panel has no entrance animation on purpose: it simply appears. Only the
- * dimmer behind it fades, which is cheap and never reads as movement.
+ * Flex centering leaves translate and scale available for the panel entrance.
  */
 export const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
@@ -40,7 +39,7 @@ export const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          "pointer-events-auto relative w-[min(420px,calc(100vw-32px))] max-h-[calc(100vh-3rem)] overflow-auto rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-dialog outline-none",
+          "anim-pop pointer-events-auto relative w-[min(420px,calc(100vw-32px))] max-h-[calc(100vh-3rem)] overflow-auto rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-dialog outline-none",
           align === "top" && "flex max-h-[86vh] flex-col",
           className,
         )}

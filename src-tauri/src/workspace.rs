@@ -154,6 +154,15 @@ async fn write_workspace(
         },
         None => None,
     };
+    // Keep identity across undo and clients which omit the new field.
+    if let Some(current) = parsed_current
+        .as_ref()
+        .filter(|w| !w.workspace_id.is_empty())
+    {
+        ws.workspace_id.clone_from(&current.workspace_id);
+    } else if ws.workspace_id.is_empty() {
+        ws.workspace_id = uuid::Uuid::new_v4().to_string();
+    }
     let disk_rev = parsed_current
         .as_ref()
         .map(|current| current.rev)
@@ -430,6 +439,10 @@ pub async fn ensure_workspace<R: Runtime>(
     language: Option<String>,
 ) -> AppResult<Workspace> {
     let paths = Paths::new(workspace_root(&app)?);
+    ensure_at(paths, language).await
+}
+
+pub(crate) async fn ensure_at(paths: Paths, language: Option<String>) -> AppResult<Workspace> {
     let _guard = write_guard(&paths).await;
     paths.ensure_dirs().await?;
 
@@ -438,7 +451,11 @@ pub async fn ensure_workspace<R: Runtime>(
         .await
         .map_err(|e| AppError::io("检查 workspace.json 失败", e))?;
 
-    if !exists {
+    if !exists
+        && !tokio::fs::try_exists(paths.workspace_backup_file())
+            .await
+            .map_err(|e| AppError::io("检查备份失败", e))?
+    {
         let now = now_ms();
         let doc_id = format!("d_{}", short_id());
         // the first-run note is English: the frontend deliberately passes no
@@ -447,6 +464,7 @@ pub async fn ensure_workspace<R: Runtime>(
         // for its own language explicitly.
         let title = welcome_title(language.as_deref().unwrap_or("en"));
         let mut ws = Workspace {
+            workspace_id: uuid::Uuid::new_v4().to_string(),
             version: 1,
             rev: 0,
             updated_at: now,
@@ -476,7 +494,7 @@ pub async fn ensure_workspace<R: Runtime>(
 
     // migrated files gain the two system folders on first open
     let mut ws = load(&paths).await?;
-    if ensure_builtin(&mut ws) {
+    if ensure_builtin(&mut ws) || ws.workspace_id.is_empty() {
         save(&paths, &mut ws).await?;
     }
     Ok(ws)
@@ -1155,6 +1173,24 @@ mod tests {
             assert_eq!(blocks[0]["type"], "paragraph");
             assert!(!welcome_title(language).is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn migrate_workspace_id_once() {
+        let paths = temp_paths();
+        paths.ensure_dirs().await.unwrap();
+        let mut legacy = Workspace::default();
+        legacy.workspace_id.clear();
+        write_json_atomic(&paths.workspace_file(), &legacy)
+            .await
+            .unwrap();
+        let first = ensure_at(Paths::new(paths.root.clone()), None)
+            .await
+            .unwrap();
+        assert!(!first.workspace_id.is_empty());
+        let second = ensure_at(paths, None).await.unwrap();
+        assert_eq!(first.workspace_id, second.workspace_id);
+        assert_eq!(first.rev, second.rev);
     }
 
     fn temp_paths() -> Paths {

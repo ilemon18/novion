@@ -31,6 +31,7 @@ export function NotionSection() {
   const savingAutoSync = useNotion((s) => s.savingAutoSync);
   const syncing = useNotion((s) => s.syncing);
   const progress = useNotion((s) => s.progress);
+  const cleanup = useNotion(s => s.lastErrorCode?.match(/^notion_cleanup:([a-f0-9]+)$/)?.[1]);
   const error = useNotion((s) => s.error);
   const lastStats = useNotion((s) => s.lastStats);
   const load = useNotion((s) => s.load);
@@ -90,9 +91,9 @@ export function NotionSection() {
     }
   };
 
-  const startSync = async (force = false) => {
+  const startSync = async (force = false, confirmation?: string) => {
     setNotice(null);
-    const stats = await sync(force);
+    const stats = await sync(force, "manual", confirmation);
     if (!stats) return;
     if (stats.rootRecreated) {
       setNotice(
@@ -406,6 +407,12 @@ export function NotionSection() {
           <div className="mt-2 flex items-start gap-1.5 rounded-md border border-destructive/35 px-2 py-1.5 text-[11.5px] leading-relaxed text-destructive">
             <AlertTriangle className="mt-[1px] size-4 shrink-0" />
             <span className="min-w-0 flex-1 break-words">{error}</span>
+            {cleanup && (
+              <button type="button" disabled={busy} className="shrink-0 underline"
+                onClick={() => void startSync(false, cleanup)}>
+                {t("Confirm move to Notion trash")}
+              </button>
+            )}
             <button
               type="button"
               onClick={clearError}

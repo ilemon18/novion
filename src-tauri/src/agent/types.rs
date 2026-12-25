@@ -10,6 +10,8 @@ pub enum ProviderKind {
     OpenAiCompatible,
     Anthropic,
     Gemini,
+    #[serde(skip_deserializing)]
+    LocalCli,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -17,6 +19,8 @@ pub enum ProviderKind {
 pub struct AgentConfig {
     pub version: u32,
     pub providers: Vec<ProviderRecord>,
+    #[serde(skip)]
+    pub local: Vec<ProviderRecord>,
     pub default_provider_id: Option<String>,
 }
 
@@ -148,7 +152,8 @@ pub struct ToolCall {
     pub arguments: Value,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ModelMessage {
     User(String),
     Assistant {

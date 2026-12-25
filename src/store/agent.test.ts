@@ -52,6 +52,17 @@ function resetAgent() {
 describe("Agent conversation state", () => {
   beforeEach(resetAgent);
 
+  it("ignores late workspace chat responses", async () => {
+    let finish!: (value: unknown) => void;
+    api.agentGetChat.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ messages: [{ id: "new" }] });
+    const old = useAgent.getState().loadChat();
+    await useAgent.getState().loadChat();
+    finish({ messages: [{ id: "old" }] });
+    await old;
+    expect(useAgent.getState().messages).toEqual([{ id: "new" }]);
+  });
+
   it("turns pending tools into rejected cards when a run fails", () => {
     const store = useAgent.getState();
     store.receive({ runId: "run_1", event: { type: "textDelta", text: "Working" } });

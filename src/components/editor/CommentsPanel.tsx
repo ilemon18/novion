@@ -92,7 +92,7 @@ export function CommentsPanel({
 
   return (
     <aside className="relative z-30 flex w-[268px] shrink-0 flex-col border-l border-border/70">
-      <div className="flex h-[42px] shrink-0 items-center gap-2 border-b border-border/70 px-3">
+      <div className="flex h-[42px] shrink-0 items-center gap-2 border-b border-border/70 pl-3 pr-[calc(0.75rem+var(--agent-space,0px))]">
         <MessageSquare className="size-4 text-muted-foreground" strokeWidth={1.8} />
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium">
           {t("Comments")}

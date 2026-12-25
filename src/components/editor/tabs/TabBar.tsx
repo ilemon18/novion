@@ -165,7 +165,7 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
     <div
       data-tauri-drag-region={isMac ? "deep" : undefined}
       className={cn(
-        "relative z-30 flex h-9 shrink-0 items-stretch border-b border-border/70 bg-background",
+        "relative z-30 flex h-9 shrink-0 items-stretch bg-sidebar pt-1 pr-[var(--agent-space,0px)]",
         leading,
       )}
     >

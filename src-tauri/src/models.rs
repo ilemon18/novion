@@ -72,6 +72,8 @@ impl Node {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
+    #[serde(default)]
+    pub workspace_id: String,
     pub version: u32,
     /// Monotonic revision written by [`crate::workspace::save`]. Two devices
     /// editing the same `workspace.json` compare this before replacing it, so a
@@ -85,6 +87,7 @@ pub struct Workspace {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
+            workspace_id: uuid::Uuid::new_v4().to_string(),
             version: 1,
             rev: 0,
             updated_at: now_ms(),

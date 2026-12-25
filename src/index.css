@@ -4,9 +4,7 @@
 
 /*
  * Bundled interface fonts (OFL). Latin subsets only — CJK falls through to the
- * platform fonts named in each stack, see `DOC_FONT_STACKS` in store/ui.ts. The
- * chosen face covers the whole shell and the document, so `--font-ui` and
- * `--font-doc` are written together by `applyDocFont()`.
+ * platform fonts named in each stack, see `DOC_FONT_STACKS` in store/ui.ts. Interface, title and body fonts are independent.
  * `font-display: swap` keeps the app usable while the variable font loads.
  */
 @font-face {
@@ -147,7 +145,7 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   /* The UI face is a runtime variable so Settings → Appearance can restyle the
-     whole shell (`applyDocFont()` writes `--font-ui`); the fallback stack lives
+     whole shell (`applyFont()` writes `--font-ui`); the fallback stack lives
      in `:root` below. Code blocks deliberately stay on `--font-mono`. */
   --font-sans: var(--font-ui);
   --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", SFMono-Regular,
@@ -156,7 +154,7 @@
 
 
 /*
- * Novion Paper — one theme, two modes.
+ * Paper defaults. Color schemes override the surface and ink variables below.
  *
  * The canvas stays white and the chrome uses neutral greys. A muted ink-blue
  * accent is reserved for selection, focus, links and primary actions, so the
@@ -179,7 +177,7 @@
   --foreground: #232426;
   --card: #ffffff;
   --muted: #f6f6f5;
-  --muted-foreground: #6b6d70;
+  --muted-foreground: #56575b;
   --accent: #f2f2f1;
   --accent-foreground: #232426;
   --popover: #ffffff;
@@ -216,13 +214,14 @@
 
   /*
    * Interface face: every label, the sidebar, menus and dialogs inherit this
-   * through `--font-sans`. Overridden on <html> by `applyDocFont()`.
+   * through `--font-sans`. Overridden on <html> by `applyFont()`.
    */
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
     "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI",
     "Microsoft YaHei", Arial, sans-serif;
   /* adjustable from settings (13–20px) */
-  --doc-font-size: 15px;
+  --doc-font-size: 17px;
+  --font-title: var(--font-ui);
   --doc-title-size: calc(var(--doc-font-size) * 2);
   --font-doc: var(--font-ui);
 
@@ -249,14 +248,14 @@
   --brand-foreground: #1b1d20;
   --brand-soft: color-mix(in srgb, var(--brand) 16%, transparent);
 
-  --background: #181818;
+  --background: #202226;
   --foreground: #ececec;
-  --card: #202020;
-  --muted: #272727;
-  --muted-foreground: #a9a9a8;
+  --card: #292c31;
+  --muted: #2d3036;
+  --muted-foreground: #b9bbc0;
   --accent: #2f2f2f;
   --accent-foreground: #ececec;
-  --popover: #202020;
+  --popover: #292c31;
   --popover-foreground: #ececec;
   --border: #373737;
   --input: #474747;
@@ -268,14 +267,14 @@
   --success: #7fbf95;
   --warning: #d6a95b;
 
-  --sidebar: #141414;
-  --sidebar-hover: #222222;
+  --sidebar: #17191d;
+  --sidebar-hover: #24272c;
   --sidebar-active: #2b2b2b;
 
   --callout-tip: #7fbf95;
   --callout-warning: #d6a95b;
   --callout-danger: #e29086;
-  --mark-ink: #181818;
+  --mark-ink: #202226;
 
   --overlay: rgb(0 0 0 / 0.58);
   --elevation-popover: 0 12px 34px -14px rgb(0 0 0 / 0.55);
@@ -459,12 +458,15 @@ html[data-platform="windows"] .scroll-pane {
   outline: none;
   font-family: var(--font-doc);
   font-size: var(--doc-font-size);
-  line-height: 1.75;
+  line-height: var(--reading-leading, 1.75);
   color: var(--color-foreground);
   caret-color: var(--color-foreground);
   padding-bottom: 10vh;
   word-break: break-word;
 }
+
+html:lang(zh) .tiptap { --reading-leading: 1.8; }
+html:lang(zh) .reading-mode .tiptap { --reading-leading: 1.85; }
 
 .tiptap > * + * {
   margin-top: 0.35em;
@@ -481,7 +483,7 @@ html[data-platform="windows"] .scroll-pane {
   font-weight: 600;
   letter-spacing: -0.011em;
   line-height: 1.3;
-  margin: 0.9em 0 0.15em;
+  margin: 1.15em 0 0.32em;
   padding: 2px 0;
 }
 .tiptap h1 {
@@ -542,7 +544,7 @@ html[data-platform="windows"] .scroll-pane {
   --task-size: 16px;
   flex: 0 0 auto;
   height: var(--task-size);
-  margin-top: calc((var(--doc-font-size) * 1.72 - var(--task-size)) / 2 + 2px);
+  margin-top: calc((var(--doc-font-size) * var(--reading-leading, 1.75) - var(--task-size)) / 2 + 2px);
   user-select: none;
 }
 .tiptap ul[data-type="taskList"] li > div {
@@ -594,8 +596,10 @@ html[data-platform="windows"] .scroll-pane {
 
 .tiptap blockquote {
   border-left: 2.5px solid color-mix(in srgb, var(--color-brand) 55%, transparent);
-  padding-left: 0.9em;
-  margin: 0.4em 0;
+  padding: 0.4em 1em;
+  background: color-mix(in srgb, var(--brand) 5%, transparent);
+  border-radius: 0 10px 10px 0;
+  margin: 0.9em 0;
   color: color-mix(in srgb, var(--color-foreground) 78%, transparent);
 }
 
@@ -603,8 +607,8 @@ html[data-platform="windows"] .scroll-pane {
 .callout-block {
   --callout-accent: var(--color-brand);
   margin: 0.5em 0;
-  padding: 0.55em 0.9em;
-  border-radius: 8px;
+  padding: 0.75em 1em;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--callout-accent) 8%, transparent);
 }
 /*
@@ -733,7 +737,7 @@ html[data-platform="windows"] .scroll-pane {
 /* A faint row hover hints that rows can be acted on, without touching the
    header tone, selection overlay or column widths. */
 .tiptap table tr:hover > td {
-  background: color-mix(in srgb, var(--color-foreground) 2.5%, transparent);
+  background: color-mix(in srgb, var(--color-brand) 6%, transparent);
 }
 .tiptap table .selectedCell::after {
   content: "";
@@ -767,8 +771,8 @@ html[data-platform="windows"] .scroll-pane {
 .tiptap pre {
   background: var(--color-muted);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
-  padding: 12px 14px;
+  border-radius: 12px;
+  padding: 14px 16px;
   margin: 0.5em 0;
   font-family: var(--font-mono);
   font-size: calc(var(--doc-font-size) * 0.9);
@@ -964,7 +968,7 @@ html[data-platform="windows"] .scroll-pane {
   width: 100%;
   height: auto;
   display: block;
-  border-radius: 8px;
+  border-radius: 12px;
   margin: 0;
 }
 .tiptap .image-node[data-selected="true"] .image-frame img {
@@ -1160,7 +1164,7 @@ body.is-resizing-image .tiptap {
   align-items: center;
   gap: 10px;
   margin: 0.7em 0;
-  padding: 9px 10px;
+  padding: 12px 14px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
   background: var(--color-card);
@@ -1417,6 +1421,88 @@ body.is-resizing-image .tiptap {
   display: block;
 }
 
+/* The same selectors paint the settings samples and the live workspace. */
+[data-scheme="Linen"] {
+  --sidebar: #f3f1ed;
+  --background: #fffdf9;
+  --foreground: #322c26;
+  --brand: #945b40;
+  --brand-strong: #81482e;
+}
+[data-scheme="Sage"] {
+  --sidebar: #eff2ee;
+  --background: #fcfdfb;
+  --foreground: #22312a;
+  --brand: #39684f;
+  --brand-strong: #305b47;
+}
+[data-scheme="Slate"] {
+  --sidebar: #eef1f6;
+  --background: #ffffff;
+  --foreground: #242938;
+  --brand: #495ca9;
+  --brand-strong: #405098;
+}
+.dark [data-scheme="Linen"], .dark[data-scheme="Linen"] {
+  --sidebar: #201d1a;
+  --background: #292520;
+  --foreground: #f1ebe3;
+  --brand: #efb38f;
+  --brand-strong: #e7a681;
+}
+.dark [data-scheme="Sage"], .dark[data-scheme="Sage"] {
+  --sidebar: #151e1a;
+  --background: #202a25;
+  --foreground: #e6eee8;
+  --brand: #97d2b1;
+  --brand-strong: #81c19e;
+}
+.dark [data-scheme="Slate"], .dark[data-scheme="Slate"] {
+  --sidebar: #191a1d;
+  --background: #222327;
+  --foreground: #e8e8ea;
+  --brand: #a8b8ff;
+  --brand-strong: #9caef5;
+}
+.dark :is([data-scheme]), .dark[data-scheme] {
+  --popover: color-mix(in srgb, var(--background) 95%, white);
+}
+[data-scheme="Paper"] {
+  --sidebar: #f8f8f8;
+  --background: #ffffff;
+  --brand: #3f6389;
+}
+.dark [data-scheme="Paper"], .dark[data-scheme="Paper"] {
+  --sidebar: #17191d;
+  --background: #202226;
+  --brand: #9fb8d4;
+}
+:root[data-scheme] {
+  --card: var(--popover);
+  --popover-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --muted: color-mix(in srgb, var(--background) 96%, var(--foreground));
+  --accent: color-mix(in srgb, var(--background) 93%, var(--foreground));
+  --border: color-mix(in srgb, var(--background) 88%, var(--foreground));
+  --sidebar-hover: color-mix(in srgb, var(--sidebar) 95%, var(--foreground));
+  --sidebar-active: color-mix(in srgb, var(--sidebar) 88%, var(--brand));
+}
+:root:not(.dark)[data-scheme] { --popover: var(--background); }
+
+.workspace-page {
+  margin: 8px 10px 10px;
+  border-radius: 14px;
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border), 0 4px 14px -6px rgb(0 0 0 / 12%);
+  overflow: hidden;
+}
+@media (max-width: 1040px) {
+  .workspace-page { margin: 4px; border-radius: 10px; }
+}
+@media (max-width: 720px) {
+  .workspace-page { margin: 0; border-radius: 0; box-shadow: none; }
+}
+
 /* ---------- animations ---------- */
 /* NOTE: never animate `transform` here.
    Radix positions poppers (context menu, dropdown, dialog) with their own
@@ -1445,7 +1531,7 @@ body.is-resizing-image .tiptap {
   }
 }
 .anim-pop {
-  animation: pop-in 130ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: pop-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /*
@@ -1472,7 +1558,7 @@ body.is-resizing-image .tiptap {
 }
 .anim-menu {
   will-change: opacity, translate;
-  animation: menu-in 100ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: menu-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .anim-menu:not([data-state="open"]) {
   will-change: auto;
@@ -1482,10 +1568,11 @@ body.is-resizing-image .tiptap {
   animation: fade-in 120ms ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  .anim-pop,
-  .anim-menu,
-  .anim-fade {
-    animation: none;
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -1564,4 +1651,13 @@ body.is-resizing-image .tiptap {
 }
 .doc-embed-fallback {
   color: var(--color-brand);
+}
+
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes panel-enter {
+    from { opacity: 0; translate: var(--panel-offset) 0; }
+  }
+  .rail-enter { --panel-offset: -12px; animation: panel-enter 200ms ease-out; }
+  .agent-enter { --panel-offset: 16px; animation: panel-enter 220ms ease-out; }
 }

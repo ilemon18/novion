@@ -5,7 +5,7 @@
 <h1 align="center">Novion</h1>
 
 <p align="center">
-  本地优先的笔记应用，支持 Notion 与 iCloud 同步。
+  适用于 macOS 和 Windows 的本地优先笔记应用，离线也能写。
 </p>
 
 <p align="center">
@@ -13,50 +13,28 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ilemon18/novion/releases">下载</a>
+  <a href="https://github.com/ilemon18/novion/releases">下载</a> · <a href="docs/development.md">开发与构建</a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/preview.png" alt="Novion 界面预览" />
+  <img src="docs/screenshots/preview.zh-CN.png" alt="Novion 亚麻色主题下的田野笔记与文档标签页" />
 </p>
 
-## 特性
+## 写作与整理
 
-### 轻量快速
-基于 Tauri，启动快，无需内置 Chromium。
+- **专注写作** · 输入 `/` 插入清单、表格、代码块或公式。打开专注模式，收起两侧面板。
+- **随手查找** · 用文件夹和标签页整理笔记，通过全文搜索、大纲和反向链接回到上下文。
+- **按喜好排版** · Paper、Linen、Sage、Slate 四套配色均支持浅色与深色，可分别设置界面、标题和正文字体。
+- **掌握自己的数据** · 无需账号。笔记以 JSON 文件保存在本地，支持版本历史、完整备份和带附件的 Markdown 或 HTML 导出。
 
-### 本地优先
-无需账号，离线可用，数据以普通 JSON 文件保存。
+全文搜索 `⌘K` · 命令面板 `⌘⇧P` · 专注模式 `⌘⇧F`（Windows 用 `Ctrl` 代替 `⌘`）
 
-### iCloud 同步
-通过 iCloud 云盘，在多台 Mac 间同步笔记。
+## 同步与共享
 
-### Notion 同步
-从 Novion 到 Notion 的单向镜像：本地始终为准，「已归档」单独放在同名文件夹里，本地删除的文档会从 Notion 移除。同步目标被移入 Notion 回收站时会自动恢复；恢复不了就重建一个新页面并全量重推。强制推送会按本地重写所有页面。
+- **iCloud 云盘** · 在多台 Mac 之间同步工作区。
+- **[Notion](docs/notion.md)** · 手动或在应用运行时定期推送。以 Novion 为准，Notion 中的修改不会同步回来。
+- **[局域网共享](docs/sharing.md)** · 配对后，另一台电脑可直接编辑主机上的工作区。文件保留在主机上。
 
-镜像规则与恢复行为见 [docs/notion.md](docs/notion.md)。
+## AI 助手
 
-### 局域网共享
-在同一局域网内共享工作区。文件始终保存在主机上，另一台电脑通过配对和 TLS 加密连接直接编辑。默认关闭。
-
-设置、安全说明与限制见 [docs/sharing.md](docs/sharing.md)。
-
-### MCP
-可选启动仅监听本机的 MCP 服务，让 AI 客户端搜索、读取、编辑并整理笔记与文件夹。默认无需令牌，可在设置中开启访问令牌验证。
-
-客户端配置与完整工具说明见 [docs/mcp.md](docs/mcp.md)。
-
-### 附件
-可以把 PDF、办公文档、压缩包和音视频附加到文档中。文件保存在本地工作区，用系统默认应用打开，并随 Markdown/HTML 导出和完整备份一起保留。可执行文件和脚本会被拒绝。
-
-### 专注写作
-简洁的写作空间，支持浅色、深色与多种主题配色。
-
-### 搜索与快捷键
-全文搜索、命令面板与页内查找，快速定位内容。
-
-## 文档
-
-- [开发](docs/development.md)
-- [局域网共享](docs/sharing.md)
-- [MCP 服务](docs/mcp.md)
+配置模型后，可在侧栏总结笔记、提取待办或查找相关内容。模型服务商可能会收到笔记内容。也可启用仅监听本机的 [MCP 服务](docs/mcp.md)，让其他 AI 客户端访问工作区。

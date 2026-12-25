@@ -25,7 +25,7 @@ import { useWorkspace } from "@/store/workspace";
 function MessageText({ text }: { text: string }) {
   const parts = text.split(/(```[\s\S]*?```)/g).filter(Boolean);
   return (
-    <div className="space-y-2 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed">
+    <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed">
       {parts.map((part, index) => {
         const match = part.match(/^```([^\n]*)\n?([\s\S]*?)```$/);
         if (match) {
@@ -38,7 +38,19 @@ function MessageText({ text }: { text: string }) {
             </pre>
           );
         }
-        return <span key={index}>{part}</span>;
+        return part.split("\n").map((line, row) => {
+          const heading = /^#{1,4} +/.test(line);
+          const content = line.replace(/^#{1,4} +/, "").replace(/^[-*] +/, "• ");
+          return (
+            <div key={`${index}-${row}`} className={cn("min-h-2", heading && "text-sm font-semibold")}>
+              {content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((token, i) =>
+                i % 2 === 0 ? token : token.startsWith("`")
+                  ? <code key={i} className="rounded bg-background px-1 font-mono text-xs">{token.slice(1, -1)}</code>
+                  : <strong key={i}>{token.slice(2, -2)}</strong>
+              )}
+            </div>
+          );
+        });
       })}
     </div>
   );
@@ -62,7 +74,7 @@ function ToolCard({
     <div
       className={cn(
         "mt-2 rounded-lg border px-2.5 py-2 text-[11.5px]",
-        pending ? "border-amber-500/35 bg-amber-500/5" : "border-border/70 bg-muted/25",
+        pending ? "border-warning/60 bg-warning/10" : failed ? "border-destructive/50" : "border-border bg-background/60",
       )}
     >
       <div className="flex items-center gap-1.5 font-medium text-foreground/85">
@@ -79,6 +91,12 @@ function ToolCard({
           {pending ? t("Needs approval") : running ? t("Running") : rejected ? t("Rejected") : failed ? t("Failed") : t("Done")}
         </span>
       </div>
+      {!pending && !running && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-muted-foreground">{t("Details")}</summary>
+          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-xs">{args}</pre>
+        </details>
+      )}
       {pending && (
         <>
           <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-background/70 p-1.5 font-mono text-[10.5px] text-muted-foreground">
@@ -109,8 +127,8 @@ function MessageRow({ message, runId }: { message: AgentUiMessage; runId: string
     <div className={cn("flex", user ? "justify-end" : "justify-start")}>
       <div
         className={cn(
-          "max-w-[92%] rounded-xl px-3 py-2",
-          user ? "bg-brand text-white" : "border border-border/70 bg-background/65",
+          "min-w-0 py-2",
+          user ? "max-w-[92%] rounded-2xl rounded-br-md bg-brand-soft px-3" : "w-full px-1",
         )}
       >
         {!user && (
@@ -119,7 +137,11 @@ function MessageRow({ message, runId }: { message: AgentUiMessage; runId: string
             Agent
           </div>
         )}
-        {message.text ? <MessageText text={message.text} /> : message.streaming && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+        {message.text ? (
+          user
+            ? <div className="whitespace-pre-wrap text-[13px] [overflow-wrap:anywhere]">{message.text}</div>
+            : <MessageText text={message.text} />
+        ) : message.streaming && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
         {message.tools?.map((tool) => (
           <ToolCard key={tool.callId} tool={tool} runId={runId} />
         ))}
@@ -172,6 +194,7 @@ function AgentResizer({ width }: { width: number }) {
 
 const SUGGESTIONS = [
   "Summarize the current note",
+  "Extract action items from the current note",
   "Find related notes",
   "Turn the current note into an outline",
 ] as const;
@@ -198,6 +221,7 @@ export function AgentSidebar() {
   const selectedDocId = useWorkspace((s) =>
     s.selectedId && s.nodes[s.selectedId]?.kind === "doc" ? s.selectedId : null,
   );
+  const noteName = useWorkspace(s => selectedDocId ? s.nodes[selectedDocId]?.name : null);
   const rootPath = useWorkspace((s) => s.rootPath);
   const [text, setText] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
@@ -228,7 +252,7 @@ export function AgentSidebar() {
 
   const submit = () => {
     const value = text.trim();
-    if (!value || sending || runId) return;
+    if (!value || !selectedValue || sending || runId) return;
     setText("");
     void send(value, selectedDocId).then((accepted) => {
       if (!accepted) setText((current) => current || value);
@@ -239,8 +263,8 @@ export function AgentSidebar() {
     const separator = value.indexOf("::");
     if (separator < 1) return;
     try {
-      await api.agentSetDefaultModel(value.slice(0, separator), value.slice(separator + 2));
-      await loadView();
+      const next = await api.agentSetDefaultModel(value.slice(0, separator), value.slice(separator + 2));
+      useAgent.setState({ view: next });
     } catch (err) {
       useUi.getState().notify(errorMessage(err), { tone: "error" });
     }
@@ -268,7 +292,7 @@ export function AgentSidebar() {
 
   return (
     <aside
-      className="relative z-30 flex h-full max-w-[35vw] shrink-0 flex-col border-l border-border/70 bg-background max-[1040px]:absolute max-[1040px]:right-0 max-[1040px]:z-40 max-[1040px]:max-w-[90vw] max-[1040px]:shadow-dialog"
+      className="agent-enter relative z-30 flex h-full max-w-[35vw] shrink-0 flex-col bg-sidebar max-[1040px]:absolute max-[1040px]:right-0 max-[1040px]:z-40 max-[1040px]:max-w-[90vw] max-[1040px]:shadow-dialog"
       style={{ width }}
       aria-label={t("Agent")}
     >
@@ -289,9 +313,10 @@ export function AgentSidebar() {
           className="mx-1 h-7 min-w-0 flex-1 truncate rounded-md border border-border/70 bg-background px-1.5 text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
         >
           {!modelOptions.length && <option value="">{t("No model configured")}</option>}
+          {!!modelOptions.length && !selectedValue && <option value="" disabled>{t("Choose a model")}</option>}
           {modelOptions.map(({ provider, model }) => (
             <option key={`${provider.id}::${model}`} value={`${provider.id}::${model}`}>
-              {provider.name} · {model}
+              {provider.name} · {provider.kind === "local_cli" ? t("Default") : model}
             </option>
           ))}
         </select>
@@ -336,14 +361,14 @@ export function AgentSidebar() {
                 <Sparkles className="size-7 text-brand/70" />
                 <div className="text-[13px] font-medium">{t("Connect a model to start chatting")}</div>
                 <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                  {t("Novion can scan API key environment variables and local Ollama, LM Studio, vLLM or llama.cpp services.")}
+                  {t("Novion detects Codex CLI, Claude Code, API key environment variables and local model services.")}
                 </p>
                 <Button size="sm" variant="outline" className="mt-1" onClick={goConfigure}>
                   <Settings2 className="size-3.5" /> {t("Configure Agent")}
                 </Button>
               </div>
             ) : messages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-3 px-3 text-center">
+              <div className="flex min-h-full flex-col items-center justify-center gap-3 px-3 text-center">
                 <div className="flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand">
                   <Bot className="size-5" />
                 </div>
@@ -354,12 +379,13 @@ export function AgentSidebar() {
                   </p>
                 </div>
                 <div className="grid w-full gap-1.5">
-                  {SUGGESTIONS.map((suggestion) => (
+                  {SUGGESTIONS.filter(item => selectedDocId || item === "Find related notes").map((suggestion) => (
                     <button
                       key={suggestion}
                       type="button"
+                      disabled={!selectedValue || sending || !!runId}
                       onClick={() => void send(t(suggestion), selectedDocId)}
-                      className="rounded-lg border border-border/70 px-2.5 py-2 text-left text-[11.5px] text-foreground/80 transition-colors hover:bg-accent/60 hover:text-foreground"
+                      className="rounded-xl border border-border/70 bg-background px-3 py-2.5 text-left text-xs text-foreground/80 transition-colors hover:bg-accent/60 hover:text-foreground"
                     >
                       {t(suggestion)}
                     </button>
@@ -381,8 +407,14 @@ export function AgentSidebar() {
             </div>
           )}
 
-          <div className="shrink-0 border-t border-border/70 p-2.5">
-            <div className="rounded-xl border border-border/80 bg-background p-2 shadow-sm focus-within:border-brand/45">
+          <div className="shrink-0 p-3">
+            {selectedDocId && (
+              <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
+                <span className="shrink-0">{t("Current note")}</span>
+                <span className="truncate font-medium text-foreground">{noteName || t("Untitled")}</span>
+              </div>
+            )}
+            <div className="rounded-2xl border border-border bg-background p-2.5 shadow-sm focus-within:border-brand/60 focus-within:ring-2 focus-within:ring-brand/10">
               <textarea
                 value={text}
                 onChange={(event) => setText(event.target.value)}
@@ -394,8 +426,8 @@ export function AgentSidebar() {
                   }
                 }}
                 rows={2}
-                placeholder={modelOptions.length ? t("Ask Novion Agent…") : t("Configure a model first")}
-                disabled={!modelOptions.length}
+                placeholder={selectedValue ? t("Ask Novion Agent…") : modelOptions.length ? t("Choose a model") : t("Configure a model first")}
+                disabled={!selectedValue}
                 className="max-h-36 min-h-[42px] w-full resize-none bg-transparent px-1 py-0.5 text-[12.5px] leading-relaxed outline-none placeholder:text-muted-foreground/55 disabled:opacity-50"
               />
               <div className="mt-1 flex items-center justify-between">
@@ -414,7 +446,7 @@ export function AgentSidebar() {
                   <Button
                     size="iconSm"
                     variant="default"
-                    disabled={!text.trim() || !modelOptions.length}
+                    disabled={!text.trim() || !selectedValue}
                     onClick={submit}
                     aria-label={t("Send message")}
                   >
@@ -430,20 +462,19 @@ export function AgentSidebar() {
   );
 }
 
-export function AgentRail() {
+export function AgentButton() {
   const t = useT();
   const open = useUi((s) => s.setAgentOpen);
   return (
-    <div className="w-10 shrink-0 border-l border-border/70 bg-background">
-      <button
-        type="button"
-        onClick={() => open(true)}
-        aria-label={t("Open Agent")}
-        title={t("Open Agent")}
-        className="relative z-30 flex h-11 w-full cursor-pointer items-center justify-center rounded-md text-brand hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <Bot aria-hidden="true" className="size-5" strokeWidth={1.9} />
-      </button>
-    </div>
+    <button
+      type="button"
+      data-no-window-drag
+      onClick={() => open(true)}
+      aria-label={t("Open Agent")}
+      title={t("Open Agent")}
+      className="absolute right-2 top-1 z-40 flex size-7 cursor-pointer items-center justify-center rounded-md text-brand transition-colors hover:bg-brand/10 active:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <Bot aria-hidden="true" className="size-4.5" strokeWidth={1.9} />
+    </button>
   );
 }

@@ -1,3 +1,4 @@
+mod cli;
 pub mod discovery;
 mod mcp_client;
 pub mod orchestrator;
@@ -62,21 +63,36 @@ async fn ensure_local(remote: &RemoteState) -> AppResult<()> {
     Ok(())
 }
 
+fn selected(config: &AgentConfig) -> Option<&ProviderRecord> {
+    let Some(id) = &config.default_provider_id else {
+        return config.local.first();
+    };
+    config
+        .providers
+        .iter()
+        .chain(&config.local)
+        .find(|provider| &provider.id == id)
+}
+
 fn view(config: &AgentConfig) -> AgentStateView {
-    let default_provider = config
-        .default_provider_id
-        .as_ref()
-        .and_then(|id| config.providers.iter().find(|provider| &provider.id == id));
+    let default_provider = selected(config);
     AgentStateView {
-        providers: config.providers.iter().map(ProviderSummary::from).collect(),
-        default_provider_id: config.default_provider_id.clone(),
+        providers: config
+            .providers
+            .iter()
+            .chain(&config.local)
+            .map(ProviderSummary::from)
+            .collect(),
+        default_provider_id: default_provider.map(|p| p.id.clone()),
         default_model: default_provider.and_then(|provider| provider.default_model.clone()),
     }
 }
 
 #[tauri::command]
 pub async fn agent_get_state(state: TauriState<'_, AgentState>) -> AppResult<AgentStateView> {
-    let config = state.inner.config.lock().await;
+    let local = cli::discover().await;
+    let mut config = state.inner.config.lock().await;
+    config.local = local;
     Ok(view(&config))
 }
 
@@ -272,12 +288,15 @@ pub async fn agent_set_default_model(
         return Err(AppError::invalid("请选择模型"));
     }
     let mut config = state.inner.config.lock().await;
-    let provider = config
-        .providers
-        .iter_mut()
-        .find(|provider| provider.id == provider_id)
-        .ok_or_else(|| AppError::not_found("供应商不存在"))?;
-    provider.default_model = Some(model.to_string());
+    if let Some(provider) = config.providers.iter_mut().find(|p| p.id == provider_id) {
+        provider.default_model = Some(model.to_string());
+    } else if !config
+        .local
+        .iter()
+        .any(|p| p.id == provider_id && p.models.iter().any(|m| m == model))
+    {
+        return Err(AppError::not_found("供应商或模型不存在"));
+    }
     config.default_provider_id = Some(provider_id);
     let response = view(&config);
     store::save_config(&app, &config).await?;
@@ -375,14 +394,7 @@ pub async fn agent_send(
     }
     let provider = {
         let config = state.inner.config.lock().await;
-        let id = config
-            .default_provider_id
-            .as_deref()
-            .ok_or_else(|| AppError::new("agent_no_provider", "请先在设置中选择一个模型供应商"))?;
-        let provider = config
-            .providers
-            .iter()
-            .find(|provider| provider.id == id)
+        let provider = selected(&config)
             .cloned()
             .ok_or_else(|| AppError::new("agent_no_provider", "默认模型供应商不存在"))?;
         if provider

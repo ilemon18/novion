@@ -5,7 +5,7 @@
 <h1 align="center">Novion</h1>
 
 <p align="center">
-  Local-first notes. Sync with Notion and iCloud.
+  Local-first notes for macOS and Windows. Write offline, no account required.
 </p>
 
 <p align="center">
@@ -13,50 +13,28 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ilemon18/novion/releases">Download</a>
+  <a href="https://github.com/ilemon18/novion/releases">Download</a> · <a href="docs/development.md">Development</a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/preview.png" alt="Novion screenshot" />
+  <img src="docs/screenshots/preview.png" alt="A field journal in Novion with the Linen theme and document tabs" />
 </p>
 
-## Features
+## Write and organize
 
-### Lightweight
-Built with Tauri. Fast startup, no bundled Chromium.
+- **Stay focused** · Type `/` to insert a checklist, table, code block, or equation. Enter focus mode to hide the side panels.
+- **Find your place** · Organize notes in folders, open them in tabs, and navigate with full-text search, outlines, and backlinks.
+- **Make it yours** · Choose Paper, Linen, Sage, or Slate in light or dark mode. Set separate fonts for the interface, titles, and body text.
+- **Keep your files** · Notes live on disk as JSON. Restore earlier versions, back up a workspace, or export Markdown or HTML with attachments.
 
-### Local-first
-Write offline, no account needed. Plain JSON files you own.
+Search `⌘K` · Commands `⌘⇧P` · Focus `⌘⇧F` (use `Ctrl` for `⌘` on Windows)
 
-### iCloud sync
-Keep notes in sync across Macs with iCloud Drive.
+## Sync and share
 
-### Notion sync
-A one-way mirror from Novion to Notion: local folders and notes are authoritative, archived notes live in their own folder page, and notes deleted locally are removed from Notion. If the sync target is moved to the Notion trash it is restored automatically; when that is impossible a replacement page is created and everything is pushed again. A force push rewrites every page from Novion.
+- **iCloud Drive** · Sync your workspace across Macs.
+- **[Notion](docs/notion.md)** · Push a one-way mirror manually or on a schedule while Novion is open. Changes in Notion never flow back.
+- **[LAN sharing](docs/sharing.md)** · Pair a second computer to edit the workspace directly. Files stay on the host.
 
-See [docs/notion.md](docs/notion.md) for the mirror rules and recovery behavior.
+## AI assistant
 
-### LAN sharing
-Share a workspace with another Novion on the same network. The host keeps the files; the connected computer edits them directly over a paired, TLS-protected connection. Off by default.
-
-See [docs/sharing.md](docs/sharing.md) for setup, security, and limitations.
-
-### MCP
-Let local AI clients search, read, edit, and organize notes and folders through an optional MCP server that listens on your computer only. No token is required by default; enable token authentication in settings when needed.
-
-See [docs/mcp.md](docs/mcp.md) for client setup and the full tool reference.
-
-### Attachments
-Attach PDFs, office documents, archives and media to a note. Files stay in your local workspace, open with the system application, and travel with Markdown/HTML exports and full backups. Executable and script extensions are refused.
-
-### Distraction-free
-A clean writing space with light and dark modes and built-in color themes.
-
-### Search & shortcuts
-Full-text search, a command palette, and in-note find.
-
-## Documentation
-
-- [Development](docs/development.md)
-- [LAN sharing](docs/sharing.md)
-- [MCP server](docs/mcp.md)
+Connect a model to summarize notes, extract tasks, or find related writing in the sidebar. Your model provider may receive note content. For other AI clients, enable the optional [MCP server](docs/mcp.md), which listens only on your computer.

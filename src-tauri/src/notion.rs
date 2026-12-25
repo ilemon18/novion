@@ -100,6 +100,7 @@ where
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NotionConfig {
+    pub source_id: String,
     pub version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
@@ -127,6 +128,7 @@ pub struct NotionConfig {
 impl Default for NotionConfig {
     fn default() -> Self {
         Self {
+            source_id: String::new(),
             version: 1,
             token: None,
             workspace_name: String::new(),
@@ -192,7 +194,10 @@ pub fn merge_sync_result(
     expected_parent_page_id: &str,
     now: u64,
 ) -> bool {
-    if latest.token() != run.token() || latest.parent_page_id != expected_parent_page_id {
+    if latest.source_id != run.source_id
+        || latest.token() != run.token()
+        || latest.parent_page_id != expected_parent_page_id
+    {
         return false;
     }
     latest.pages = run.pages.clone();
@@ -1072,9 +1077,15 @@ pub async fn notion_set_parent<R: Runtime>(
         }
     };
 
+    let paths = crate::paths::Paths::new(crate::paths::workspace_root(&app)?);
+    let source = crate::workspace::ensure_at(paths, None).await?.workspace_id;
     let (reset, state) = update(&app, |cfg| {
-        let reset = !cfg.parent_page_id.is_empty() && cfg.parent_page_id != id;
+        let reset = (!cfg.parent_page_id.is_empty() && cfg.parent_page_id != id)
+            || (!cfg.source_id.is_empty() && cfg.source_id != source);
+        cfg.source_id = source;
         if reset {
+            cfg.last_sync_at = 0;
+            cfg.auto_sync = false;
             cfg.pages.clear();
             cfg.folders.clear();
         }

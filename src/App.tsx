@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Info, PanelLeft, TriangleAlert, X } from "lucide-react";
 import { Sidebar } from "@/components/sidebar/Sidebar";
-import { AgentRail, AgentSidebar } from "@/components/agent/AgentSidebar";
+import { AgentButton, AgentSidebar } from "@/components/agent/AgentSidebar";
 import { EmptyState } from "@/components/EmptyState";
 import { UnsavedDialog } from "@/components/UnsavedDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -301,13 +301,23 @@ export default function App() {
     };
   }, [notify]);
 
+  const showAgent = agentEnabled && !focusMode && !fatal;
+  const showAgentButton = showAgent && !agentOpen;
+
   return (
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
-      <div className="flex h-full w-full overflow-hidden bg-background">
+      <div className="flex h-full w-full overflow-hidden bg-sidebar">
         {sidebarOpen && !fatal && !focusMode && <Sidebar />}
-        <main className="relative flex min-w-0 flex-1 flex-col">
+        <main
+          className={cn(
+            "relative flex min-w-0 flex-1 flex-col",
+            focusMode || fatal ? "bg-background" : !tabsEnabled && "workspace-page",
+            showAgentButton && "[--agent-space:36px]",
+          )}
+        >
+          {showAgentButton && <AgentButton />}
           {remoteConnected && !selectedDocId && (
-            <div className="absolute right-3 top-[7px] z-30" data-no-window-drag>
+            <div className="absolute right-[calc(0.75rem+var(--agent-space,0px))] top-[7px] z-30" data-no-window-drag>
               <RemoteBadge />
             </div>
           )}
@@ -374,9 +384,7 @@ export default function App() {
           )}
         </main>
 
-        {agentEnabled && !focusMode && !fatal && (
-          agentOpen ? <AgentSidebar /> : <AgentRail />
-        )}
+        {showAgent && agentOpen && <AgentSidebar />}
 
         <ConfirmDialog />
         {ready && rootPath && !fatal && <RecoveryDialog key={rootPath} root={rootPath} />}
@@ -402,7 +410,7 @@ export default function App() {
               <div
                 key={notice.id}
                 className={cn(
-                  "anim-fade pointer-events-auto flex max-w-[min(560px,90vw)] items-center gap-2 rounded-lg border bg-popover px-3 py-2 text-[12.5px] shadow-popover",
+                  "anim-pop pointer-events-auto flex max-w-[min(560px,90vw)] items-center gap-2 rounded-lg border bg-popover px-3 py-2 text-[12.5px] shadow-popover",
                   notice.tone === "error" && "border-destructive/35",
                   notice.tone === "success" && "border-success/35",
                   notice.tone === "info" && "border-border",
@@ -444,7 +452,7 @@ export default function App() {
             )}
 
             {error && (
-              <div className="anim-fade pointer-events-auto flex max-w-[min(560px,90vw)] items-center gap-2 rounded-lg border border-destructive/35 bg-popover px-3 py-2 text-[12.5px] shadow-popover">
+              <div className="anim-pop pointer-events-auto flex max-w-[min(560px,90vw)] items-center gap-2 rounded-lg border border-destructive/35 bg-popover px-3 py-2 text-[12.5px] shadow-popover">
                 <span className="flex size-4.5 shrink-0 items-center justify-center text-destructive">
                   <TriangleAlert className="size-4" />
                 </span>

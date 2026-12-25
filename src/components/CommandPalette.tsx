@@ -96,7 +96,7 @@ export function CommandPalette() {
       >
         <DialogTitle className="sr-only">{t("Command palette")}</DialogTitle>
 
-        <div className="flex items-center gap-2 border-b border-border/70 px-3.5 py-2.5">
+        <div className="flex items-center gap-3 border-b border-border bg-muted/50 px-4 py-3.5">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
@@ -107,7 +107,7 @@ export function CommandPalette() {
             }}
             placeholder={t("Search for a command…")}
             spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none placeholder:text-muted-foreground/80"
+            className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
           />
         </div>
 
@@ -119,7 +119,7 @@ export function CommandPalette() {
           )}
           {grouped.map(({ label, commands }) => (
             <div key={label} className="mb-1 last:mb-0">
-              {label && <div className="px-2 pb-1 pt-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground/80">
+              {label && <div className="px-2 pb-1 pt-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
                 {label}
               </div>}
               {commands.map((command) => {
@@ -138,7 +138,7 @@ export function CommandPalette() {
                     onMouseMove={() => setActive(index)}
                     onClick={() => run(command)}
                     className={cn(
-                      "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-75",
+                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-75",
                       index === active
                         ? "bg-brand-soft text-foreground"
                         : "text-foreground",

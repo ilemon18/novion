@@ -177,11 +177,14 @@ export const useAgent = create<AgentStore>((set, get) => ({
       });
       if (active) void api.agentStop(active).catch(() => undefined);
     }
-    set({ loading: true, error: null });
+    const epoch = get().chatEpoch;
+    set({ loading: true, error: null, messages: [] });
     try {
       const chat = await api.agentGetChat();
+      if (epoch !== get().chatEpoch) return;
       set({ messages: chat.messages, loading: false });
     } catch (error) {
+      if (epoch !== get().chatEpoch) return;
       set({ messages: [], loading: false, error: errorMessage(error) });
     }
   },

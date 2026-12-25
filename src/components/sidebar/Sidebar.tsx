@@ -20,6 +20,7 @@ import { BuiltinSections } from "./BuiltinSections";
 import { StorageIndicator } from "./StorageIndicator";
 import { SidebarResizer, useSidebarWidth } from "./SidebarControls";
 import { useT } from "@/i18n";
+import { shortcutHint } from "@/lib/keybindings";
 import { formatShortcut } from "@/lib/platform";
 
 export function Sidebar() {
@@ -57,12 +58,12 @@ export function Sidebar() {
 
   return (
     <aside
-      className="relative flex h-full max-w-[34vw] shrink-0 flex-col border-r border-border"
-      style={{ width, background: "var(--sidebar)" }}
+      className="rail-enter relative flex h-full max-w-[34vw] shrink-0 flex-col bg-sidebar"
+      style={{ width }}
     >
       <div className="flex h-9 shrink-0 items-center justify-end px-2" data-tauri-drag-region><HistoryButtons /></div>
 
-      <div className="flex items-center gap-1 px-3 pb-1.5">
+      <div className="flex items-center gap-1 px-3 pb-3 pt-1">
         <img
           src="/icon.png"
           alt=""
@@ -71,7 +72,7 @@ export function Sidebar() {
           draggable={false}
           className="mr-1.5 size-[22px] shrink-0"
         />
-        <span className="flex-1 text-[13.5px] font-semibold tracking-[-0.01em] text-foreground/90">
+        <span className="flex-1 text-[15px] font-semibold tracking-[-0.01em] text-foreground/90">
           Novion
         </span>
         <Tooltip>
@@ -141,12 +142,12 @@ export function Sidebar() {
       <div className="px-2 pb-1.5">
         <button
           onClick={() => setSearchOpen(true)}
-          className="flex h-8 w-full items-center gap-1.5 rounded-md border border-border/80 bg-background/60 px-2 text-[13.5px] text-muted-foreground transition-colors hover:border-brand/40 hover:bg-background hover:text-foreground/80"
+          className="flex h-9 w-full items-center gap-2 rounded-lg border border-border/80 bg-background/60 px-2 text-[13.5px] text-muted-foreground transition-colors hover:border-brand/40 hover:bg-background hover:text-foreground/80"
           aria-label={t("Search")}
         >
           <Search className="size-4 shrink-0 opacity-80" />
           <span className="flex-1 truncate text-left">{t("Search titles and text")}</span>
-          <kbd className="shrink-0 opacity-70">{formatShortcut("⌘K")}</kbd>
+          <kbd className="shrink-0">{shortcutHint("search.open")}</kbd>
         </button>
       </div>
 

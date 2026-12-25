@@ -1,4 +1,4 @@
-import { relativizeContent, serializeContent } from "@/components/editor/doc-content";
+import { prepareSnapshot } from "@/components/editor/doc-content";
 
 export interface RecoveryDraft {
   id: string;
@@ -37,10 +37,13 @@ export function draftJournal(store: Storage, run: string, report: () => void) {
     }
     // Coalesce immutable editor snapshots without serializing on the input path.
     pending.set(name, () => {
-      const data = title ? { title: draft } : { content: relativizeContent(serializeContent(draft), root) };
+      const data = title ? { title: draft } : { content: prepareSnapshot(draft, root) };
       store.setItem(name, JSON.stringify({ run, id, time: Date.now(), ...data }));
     });
-    if (!timers.has(name)) timers.set(name, setTimeout(() => write(name), 300));
+    // ProseMirror maintains nodeSize incrementally. Avoid walking the tree here.
+    const size = (draft as { nodeSize?: number } | null)?.nodeSize ?? 0;
+    const delay = size >= 500_000 ? 1200 : size >= 100_000 ? 600 : 300;
+    if (!timers.has(name)) timers.set(name, setTimeout(() => write(name), delay));
   }
 
   function write(name: string) {

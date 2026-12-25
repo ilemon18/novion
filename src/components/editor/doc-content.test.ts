@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { absolutizeContent, relativizeContent } from "./doc-content";
+import { absolutizeContent, prepareSnapshot, relativizeContent } from "./doc-content";
 
 const docWith = (src: string) => ({
   type: "doc",
@@ -70,4 +70,12 @@ describe("relativizeContent", () => {
       "assets/x.png",
     );
   });
+});
+
+it("shares immutable snapshots within a root and remaps when the root changes", () => {
+  const doc = { toJSON: () => docWith("https://host/assets/image.png") };
+  const first = prepareSnapshot(doc, "https://host");
+  expect(first).toEqual(docWith("assets/image.png"));
+  expect(prepareSnapshot(doc, "https://host")).toBe(first);
+  expect(prepareSnapshot(doc, "https://other")).toEqual(doc.toJSON());
 });

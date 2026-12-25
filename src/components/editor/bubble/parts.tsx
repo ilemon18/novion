@@ -63,7 +63,7 @@ export function Panel({
 }) {
   return (
     <div
-      className="absolute top-[calc(100%+6px)] z-50 rounded-lg border border-border bg-popover p-1 shadow-popover"
+      className="absolute top-[calc(100%+6px)] z-50 rounded-xl border border-border bg-popover p-1 shadow-popover"
       style={align === "start" ? { left: 0, width } : { right: 0, width }}
     >
       {children}

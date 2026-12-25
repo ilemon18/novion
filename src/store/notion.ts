@@ -27,7 +27,7 @@ interface NotionStore {
   disconnect: () => Promise<void>;
   setParent: (target: string) => Promise<{ reset: boolean; title: string } | null>;
   setAutoSync: (enabled: boolean, intervalDays: NotionAutoSyncInterval) => Promise<boolean>;
-  sync: (force?: boolean, mode?: "manual" | "auto") => Promise<NotionSyncStats | null>;
+  sync: (force?: boolean, mode?: "manual" | "auto", confirmation?: string) => Promise<NotionSyncStats | null>;
   clearError: () => void;
   resetStats: () => void;
 }
@@ -113,7 +113,7 @@ export const useNotion = create<NotionStore>((set, get) => ({
     }
   },
 
-  sync: (force = false, mode = "manual") => {
+  sync: (force = false, mode = "manual", confirmation) => {
     // The UI disables its buttons while syncing, but the automatic
     // coordinator is another caller. Share the active promise so a due timer
     // can never launch a second push.
@@ -123,7 +123,7 @@ export const useNotion = create<NotionStore>((set, get) => ({
       try {
         // never push a stale snapshot: finish pending autosaves first
         await saveQueue.flushAll();
-        const stats = await api.notionSync(force);
+        const stats = await api.notionSync(force, mode === "manual" ? confirmation : undefined);
         const info = await api.notionGetState();
         set({ syncing: false, progress: null, lastStats: stats, info });
 

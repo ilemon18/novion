@@ -65,6 +65,7 @@ pub fn run() {
             comments::update_comment,
             comments::delete_comment,
             docs::read_doc,
+            docs::read_doc_snapshot,
             docs::save_doc,
             docs::restore_doc_backup,
             docs::duplicate_doc,

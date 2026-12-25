@@ -208,8 +208,14 @@ fn update<R: Runtime>(app: &AppHandle<R>, mutate: impl FnOnce(&mut Config)) -> A
 }
 
 /// Persist the storage choice; the file is the source of truth across launches.
-pub fn set<R: Runtime>(app: &AppHandle<R>, storage: Storage) -> AppResult<Config> {
-    update(app, |cfg| cfg.storage = storage)
+pub async fn set<R: Runtime>(app: &AppHandle<R>, storage: Storage) -> AppResult<Config> {
+    let mut cfg = get(app);
+    cfg.storage = storage;
+    crate::atomic::write_json_atomic(&config_file(app)?, &cfg).await?;
+    if let Some(state) = app.try_state::<ConfigState>() {
+        *state.0.lock().unwrap_or_else(|e| e.into_inner()) = cfg.clone();
+    }
+    Ok(cfg)
 }
 
 /// Ensure a bearer credential exists before token authentication is enabled or

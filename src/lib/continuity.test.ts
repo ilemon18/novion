@@ -17,6 +17,19 @@ function storage(): Storage {
 }
 
 describe("draft journal", () => {
+  it("coalesces large documents and flushes the latest draft early", () => {
+    vi.useFakeTimers();
+    try {
+      const journal = draftJournal(storage(), "run", vi.fn());
+      const key = documentKey("/local", "large");
+      const toJSON = vi.fn(() => ({ type: "doc" }));
+      journal.change(key, { nodeSize: 600000, toJSON });
+      vi.advanceTimersByTime(900);
+      expect(toJSON).not.toHaveBeenCalled();
+      journal.flush();
+      expect(toJSON).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
   it("coalesces edits, groups title and body and isolates roots and runs", () => {
     const db = storage();
     const first = draftJournal(db, "first", vi.fn());

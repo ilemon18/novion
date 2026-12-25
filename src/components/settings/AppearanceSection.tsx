@@ -1,6 +1,6 @@
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { schemes } from "@/lib/themes";
+import { Monitor, Moon, Sun } from "lucide-react";
 import {
-  DOC_FONT_STACKS,
   FONT_SIZE_DEFAULT,
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
@@ -35,6 +35,12 @@ export function AppearanceSection() {
   const setTheme = useUi((s) => s.setTheme);
   const fontSize = useUi((s) => s.fontSize);
   const setFontSize = useUi((s) => s.setFontSize);
+  const scheme = useUi(s => s.scheme);
+  const setScheme = useUi(s => s.setScheme);
+  const uiFont = useUi(s => s.uiFont);
+  const setUiFont = useUi(s => s.setUiFont);
+  const titleFont = useUi(s => s.titleFont);
+  const setTitleFont = useUi(s => s.setTitleFont);
   const docFont = useUi((s) => s.docFont);
   const setDocFont = useUi((s) => s.setDocFont);
 
@@ -67,59 +73,40 @@ export function AppearanceSection() {
         </div>
       </div>
 
-      <p className="mt-2 max-w-[430px] text-[11.5px] leading-relaxed text-muted-foreground">
-        {t(
-          "Novion uses a single white palette with muted ink-blue highlights. Dark mode follows the system when set to System.",
-        )}
-      </p>
-
-      <div className="mt-6 border-t border-border/70 pt-4">
-        <div className="flex items-center justify-between">
-          <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-            {t("App font")}
-          </div>
-          {docFont !== "system" && (
-            <button
-              onClick={() => setDocFont("system")}
-              className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-            >
-              {t("Reset")}
+      <fieldset className="mt-5">
+        <legend className="text-xs font-medium">{t("Color theme")}</legend>
+        <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(84px,1fr))] gap-2">
+          {schemes.map(name => (
+            <button key={name} aria-pressed={scheme === name} onClick={() => setScheme(name)}
+              className="rounded-xl border border-border p-1 text-xs hover:bg-muted aria-pressed:border-brand aria-pressed:font-semibold">
+              <span data-scheme={name} className="mb-1 flex h-12 gap-1 rounded-lg bg-sidebar p-1.5">
+                <span className="mt-1 h-1.5 w-1/4 rounded bg-brand" />
+                <span className="flex-1 rounded bg-background p-2 shadow-sm">
+                  <span className="block h-1 w-2/3 rounded bg-brand" />
+                  <span className="mt-1 block h-0.5 rounded bg-foreground/30" />
+                </span>
+              </span>
+              {name}
             </button>
-          )}
+          ))}
         </div>
+      </fieldset>
 
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {DOC_FONTS.map((option) => {
-            const active = docFont === option.id;
-            return (
-              <button
-                key={option.id}
-                onClick={() => setDocFont(option.id)}
-                aria-pressed={active}
-                className={cn(
-                  "rounded-lg border p-2 text-left transition-colors",
-                  active ? "border-brand/60 bg-brand-soft" : "border-border hover:bg-accent/60",
-                )}
-              >
-                <div className="flex h-8 items-center overflow-hidden">
-                  {/* Latin sample plus one CJK glyph, so the fallback pairing is visible */}
-                  <span
-                    className="truncate text-[17px] leading-none"
-                    style={{ fontFamily: DOC_FONT_STACKS[option.id] }}
-                  >
-                    Aa 文
-                  </span>
-                </div>
-                <div className="mt-1.5 flex items-center gap-1">
-                  <span className="flex-1 truncate text-[12.5px] font-medium">
-                    {t(option.label)}
-                  </span>
-                  {active && <Check className="size-4 shrink-0 text-brand" />}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+      <div className="mt-5 space-y-3 border-t border-border pt-4">
+        {([
+          [t("App font"), uiFont, setUiFont, "font-sans"],
+          [t("Title font"), titleFont, setTitleFont, "[font-family:var(--font-title)]"],
+          [t("Body font"), docFont, setDocFont, "[font-family:var(--font-doc)]"],
+        ] as const).map(([label, font, change, preview]) => (
+          <label key={label} className="flex flex-wrap items-center gap-2 text-[13px]">
+            <span className="flex-1">{label}</span>
+            <span aria-hidden className={cn("text-lg", preview)}>Aa 文</span>
+            <select aria-label={label} value={font} onChange={e => change(e.target.value as DocFontId)}
+              className="h-8 max-w-full rounded-lg border border-input bg-background px-2">
+              {DOC_FONTS.map(option => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
+            </select>
+          </label>
+        ))}
       </div>
 
       <div className="mt-6 border-t border-border/70 pt-4">
@@ -141,7 +128,7 @@ export function AppearanceSection() {
         </div>
 
         <div className="mt-2 flex items-center gap-2.5">
-          <span className="w-6 text-right text-[10.5px] tabular-nums text-muted-foreground/70">
+          <span className="w-6 text-right text-[10.5px] tabular-nums text-muted-foreground">
             {FONT_SIZE_MIN}
           </span>
           <input
@@ -154,14 +141,13 @@ export function AppearanceSection() {
             aria-label={t("Body text size")}
             className="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted outline-none [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-brand [&::-webkit-slider-thumb]:shadow-sm"
           />
-          <span className="w-6 text-[10.5px] tabular-nums text-muted-foreground/70">
+          <span className="w-6 text-[10.5px] tabular-nums text-muted-foreground">
             {FONT_SIZE_MAX}
           </span>
         </div>
 
         <p
-          className="mt-2.5 rounded-md bg-muted/50 px-2.5 py-2 leading-relaxed text-foreground/85"
-          style={{ fontSize: `${fontSize}px`, fontFamily: DOC_FONT_STACKS[docFont] }}
+          className="mt-2.5 text-[length:var(--doc-font-size)] [font-family:var(--font-doc)] rounded-md bg-muted/50 px-2.5 py-2 leading-relaxed text-foreground/85"
         >
           {t("Preview text")}
         </p>

@@ -1,3 +1,4 @@
+import { readScheme, type Scheme } from "@/lib/themes";
 import { create } from "zustand";
 import { applyLocale, isLocale, type Locale } from "@/i18n/locale";
 
@@ -74,6 +75,9 @@ const SIDEBAR_OPEN_KEY = "novion:sidebar-open";
 const SETTINGS_SECTION_KEY = "novion:settings-section";
 const FONT_SIZE_KEY = "novion:doc-font-size";
 const FONT_SIZE_VERSION_KEY = "novion:doc-font-size-v";
+const SCHEME_KEY = "novion:color-scheme";
+const UI_FONT_KEY = "novion:ui-font";
+const TITLE_FONT_KEY = "novion:title-font";
 const DOC_FONT_KEY = "novion:doc-font";
 const OUTLINE_KEY = "novion:outline-open";
 const AGENT_OPEN_KEY = "novion:agent-open";
@@ -82,7 +86,7 @@ const FONT_SIZE_VERSION = 3;
 
 export const FONT_SIZE_MIN = 13;
 export const FONT_SIZE_MAX = 20;
-export const FONT_SIZE_DEFAULT = 15;
+export const FONT_SIZE_DEFAULT = 17;
 /** the default shipped before v3; see the migration note in `readFontSize` */
 const FONT_SIZE_PREVIOUS_DEFAULT = 14;
 
@@ -111,8 +115,8 @@ function readLocale(): Locale {
   return isLocale(v) ? v : "en";
 }
 
-function readDocFont(): DocFontId {
-  const v = localStorage.getItem(DOC_FONT_KEY);
+function readDocFont(key = DOC_FONT_KEY): DocFontId {
+  const v = localStorage.getItem(key) ?? localStorage.getItem(DOC_FONT_KEY);
   return DOC_FONT_IDS.includes(v as DocFontId) ? (v as DocFontId) : "system";
 }
 
@@ -204,7 +208,7 @@ function readFontSize(): number {
   if (localStorage.getItem(FONT_SIZE_VERSION_KEY) !== String(FONT_SIZE_VERSION)) {
     // v2 normalised every profile onto the then-default (14px) and *wrote that
     // number back*, so a stored 14 is indistinguishable from "never touched".
-    // Moving the default to 15px therefore migrates 14 → 15 once; values the
+    // Migrate that old default once; values the
     // user picked by hand (13, 16–20) are kept.
     if (!Number.isFinite(stored) || stored === FONT_SIZE_PREVIOUS_DEFAULT) {
       value = FONT_SIZE_DEFAULT;
@@ -276,10 +280,12 @@ export interface UiState {
   featuresRev: number;
   /** document body size in px (13–20) */
   fontSize: number;
-  /**
-   * face for the whole interface (sidebar, menus, settings) and the document
-   * title + body; every surface but code blocks follows the choice
-   */
+  scheme: Scheme;
+  uiFont: DocFontId;
+  titleFont: DocFontId;
+  setScheme: (scheme: Scheme) => void;
+  setUiFont: (font: DocFontId) => void;
+  setTitleFont: (font: DocFontId) => void;
   docFont: DocFontId;
   sidebarWidth: number;
   /** false = the left rail is collapsed and the content gets the full width */
@@ -347,6 +353,9 @@ export const useUi = create<UiState>((set, get) => ({
   features: readFeatures(),
   featuresRev: 0,
   fontSize: readFontSize(),
+  scheme: readScheme(localStorage.getItem(SCHEME_KEY)),
+  uiFont: readDocFont(UI_FONT_KEY),
+  titleFont: readDocFont(TITLE_FONT_KEY),
   docFont: readDocFont(),
   sidebarWidth: readWidth(),
   sidebarOpen: readSidebarOpen(),
@@ -402,9 +411,30 @@ export const useUi = create<UiState>((set, get) => ({
     set({ fontSize: size });
   },
 
+  setScheme: (scheme) => {
+    localStorage.setItem(SCHEME_KEY, scheme);
+    document.documentElement.dataset.scheme = scheme;
+    set({ scheme });
+  },
+
+  setUiFont: (uiFont) => {
+    localStorage.setItem(UI_FONT_KEY, uiFont);
+    applyFont("ui", uiFont);
+    set({ uiFont });
+  },
+
+  setTitleFont: (titleFont) => {
+    localStorage.setItem(TITLE_FONT_KEY, titleFont);
+    applyFont("title", titleFont);
+    set({ titleFont });
+  },
+
   setDocFont: (docFont) => {
+    // Freeze the two inherited preferences before changing the legacy key.
+    localStorage.setItem(UI_FONT_KEY, useUi.getState().uiFont);
+    localStorage.setItem(TITLE_FONT_KEY, useUi.getState().titleFont);
     localStorage.setItem(DOC_FONT_KEY, docFont);
-    applyDocFont(docFont);
+    applyFont("doc", docFont);
     set({ docFont });
   },
 
@@ -531,26 +561,14 @@ export function applyFontSize(px: number) {
   root.style.setProperty("--doc-title-size", `${Math.round(px * 2)}px`);
 }
 
-/**
- * Writes the whole stack, so switching fonts never leaves a stale tail.
- *
- * Two variables come out of one choice: `--font-doc` is read by the editor and
- * the document title, `--font-ui` is the shell's face (`--font-sans` resolves
- * to it), so the sidebar, search, menus and dialogs switch together with the
- * paper instead of keeping the system font.
- */
-export function applyDocFont(font: DocFontId) {
-  const stack = DOC_FONT_STACKS[font];
-  const { style } = document.documentElement;
-  style.setProperty("--font-doc", stack);
-  style.setProperty("--font-ui", stack);
+export function applyFont(role: "doc" | "ui" | "title", font: DocFontId) {
+  document.documentElement.style.setProperty(`--font-${role}`, DOC_FONT_STACKS[font]);
 }
 
 export function applyTheme(mode: ThemeMode) {
   const resolved = resolveTheme(mode);
   const root = document.documentElement;
-  // Novion now ships one palette. Delete the attribute left by older builds
-  // (including a hot-reloaded document) so no stale selector can survive.
+  root.dataset.scheme = useUi.getState().scheme;
   delete root.dataset.palette;
   root.classList.toggle("dark", resolved === "dark");
   root.style.colorScheme = resolved;

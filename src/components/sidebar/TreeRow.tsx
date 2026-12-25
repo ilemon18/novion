@@ -57,7 +57,7 @@ export interface TreeRowProps {
   onDragEnd: () => void;
 }
 
-const ROW_H = 30;
+export const ROW_H = 32;
 
 function TreeRowImpl(props: TreeRowProps) {
   const {
@@ -206,7 +206,7 @@ function TreeRowImpl(props: TreeRowProps) {
         "group relative flex cursor-default items-center gap-1.5 rounded-md pr-1 text-[14px] transition-colors duration-75",
         dragging && "opacity-45",
         selected
-          ? "bg-brand-soft text-foreground"
+          ? "bg-brand-soft font-medium text-foreground"
           : active
             ? "bg-sidebar-active text-foreground"
             : "text-foreground/85 hover:bg-sidebar-hover",
@@ -240,9 +240,9 @@ function TreeRowImpl(props: TreeRowProps) {
 
       {isFolder ? (
         expanded ? (
-          <FolderOpen className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+          <FolderOpen className="size-4 shrink-0 fill-brand/10 text-brand" strokeWidth={1.8} />
         ) : (
-          <Folder className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+          <Folder className="size-4 shrink-0 fill-brand/10 text-brand" strokeWidth={1.8} />
         )
       ) : editing ? (
         <FileText

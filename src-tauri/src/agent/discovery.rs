@@ -202,31 +202,6 @@ fn cli_dir(home: &Path, var: &str, fallback: &str) -> PathBuf {
         .unwrap_or_else(|| home.join(fallback))
 }
 
-async fn installed(home: &Path, name: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs =
-        [".volta/bin", ".local/bin", ".npm-global/bin", ".bun/bin"].map(|dir| home.join(dir));
-    for dir in dirs
-        .into_iter()
-        .chain(std::env::split_paths(&path))
-        .filter(|dir| dir.is_absolute())
-    {
-        for ext in if cfg!(windows) {
-            &[".exe", ".cmd"][..]
-        } else {
-            &[""][..]
-        } {
-            if tokio::fs::metadata(dir.join(format!("{name}{ext}")))
-                .await
-                .is_ok_and(|m| m.is_file())
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
     value
         .get(name)?
@@ -316,13 +291,13 @@ async fn read_json(path: PathBuf) -> Value {
 async fn scan_cli(home: &Path, found: &mut Vec<PrivateDiscovery>) {
     let claude_dir = cli_dir(home, "CLAUDE_CONFIG_DIR", ".claude");
     let settings = read_json(claude_dir.join("settings.json")).await;
-    if settings.is_object() || installed(home, "claude").await {
+    if settings.is_object() {
         found.push(claude(&settings));
     }
     let dir = cli_dir(home, "CODEX_HOME", ".codex");
     let auth = read_json(dir.join("auth.json")).await;
     let config = tokio::fs::read_to_string(dir.join("config.toml")).await;
-    if auth.is_object() || config.is_ok() || installed(home, "codex").await {
+    if auth.is_object() || config.is_ok() {
         let parsed = match config {
             Ok(raw) => toml::from_str(&raw).ok(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(CodexConfig::default()),
