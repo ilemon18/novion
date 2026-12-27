@@ -29,6 +29,12 @@
 
 Search `⌘K` · Commands `⌘⇧P` · Focus `⌘⇧F` (use `Ctrl` for `⌘` on Windows)
 
+### Finding and comparing notes
+
+- Search Chinese titles using pinyin or initials. Both `xiangmu` and `xmjh` match 项目计划. The last five successful searches stay in memory for the current workspace session.
+- Filter the outline by heading. Expand **Unlinked mentions** below a note to see up to 40 other notes that contain its title without linking to it.
+- Enable document tabs and open two notes. Use **Split editor** on the tab bar to put the current note beside the last used tab. Click either pane to activate it. Opening a third note ends the split.
+
 ## Sync and share
 
 - **iCloud Drive** · Sync your workspace across Macs.
@@ -37,4 +43,4 @@ Search `⌘K` · Commands `⌘⇧P` · Focus `⌘⇧F` (use `Ctrl` for `⌘` on 
 
 ## AI assistant
 
-Connect a model to summarize notes, extract tasks, or find related writing in the sidebar. Your model provider may receive note content. For other AI clients, enable the optional [MCP server](docs/mcp.md), which listens only on your computer.
+Connect a model and use **Workspace actions** to ask questions, summarize notes by topic, or suggest links. Click citations or **Notes read** to check the original text. Each write requires approval. Your model provider may receive note content. For other AI clients, enable the optional [MCP server](docs/mcp.md), which listens only on your computer.

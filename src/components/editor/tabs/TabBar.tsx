@@ -1,3 +1,4 @@
+import { Columns2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { useWorkspace } from "@/store/workspace";
 import { useTabs } from "@/store/tabs";
@@ -16,7 +17,7 @@ interface DropTarget {
   after: boolean;
 }
 
-export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | null }) {
+export function TabBar({ ids, activeId, split, toggleSplit }: { split: boolean; toggleSplit: () => void; ids: string[]; activeId: string | null }) {
   const t = useT();
   const pinned = useTabs((s) => s.pinned);
   const sidebarOpen = useUi((s) => s.sidebarOpen);
@@ -199,6 +200,11 @@ export function TabBar({ ids, activeId }: { ids: string[]; activeId: string | nu
           />
         ))}
       </div>
+      {activeId && ids.length > 1 && <button type="button" aria-pressed={split}
+        title={split ? t("Close split") : t("Split editor")}
+        aria-label={split ? t("Close split") : t("Split editor")}
+        className="mx-1 rounded px-2 hover:bg-accent aria-pressed:text-brand"
+        onClick={toggleSplit}><Columns2 className="size-4" /></button>}
       <TabContextMenu menu={menu} onClose={() => setMenu(null)} />
     </div>
   );

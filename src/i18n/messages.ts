@@ -14,6 +14,17 @@
 export type MessageRow = readonly [string, string, string, string];
 
 export const MESSAGES: Record<string, MessageRow> = {
+  "Filter headings": ["筛选标题", "篩選標題", "見出しを絞り込む", "Filtrar encabezados"],
+  "Unlinked mentions": ["未链接的提及", "未連結的提及", "未リンクの言及", "Menciones sin enlace"],
+  "Split editor": ["分屏编辑", "分割編輯", "エディターを分割", "Dividir editor"],
+  "Close split": ["关闭分屏", "關閉分割畫面", "分割を解除", "Cerrar división"],
+  "Recent searches": ["最近搜索", "最近搜尋", "最近の検索", "Búsquedas recientes"],
+  "Notes read": ["已读取笔记", "已讀取筆記", "参照したノート", "Notas consultadas"],
+  "Source unavailable": ["来源不可用", "來源不可用", "参照元なし", "Fuente no disponible"],
+  "Workspace actions": ["工作区操作", "工作區操作", "ワークスペース操作", "Acciones del espacio"],
+  "Search notes and cite sources for": ["搜索工作区笔记，引用原文回答以下问题", "搜尋工作區筆記，引用原文回答以下問題", "ノートを検索して出典を示し、次の質問に回答してください", "Busca notas y cita fuentes para responder a"],
+  "Summarize and group notes about": ["跨笔记总结并按主题整理以下内容", "跨筆記摘要並按主題整理以下內容", "次の話題のノートを要約して分類してください", "Resume y agrupa notas sobre"],
+  "Suggest links between notes about": ["建议为以下主题的笔记建立关联", "建議為以下主題的筆記建立關聯", "次の話題に関連するノート間のリンクを提案してください", "Sugiere enlaces entre notas sobre"],
   "No text changes": ["文本无变化", "文字無變化", "テキストの変更なし", "Sin cambios de texto"],
   "Opened in background tab": ["已在后台标签页打开", "已在背景分頁開啟", "バックグラウンドタブで開きました", "Abierta en segundo plano"],
   "Background tab": ["后台标签页", "背景分頁", "バックグラウンドタブ", "Pestaña en segundo plano"],
@@ -124,7 +135,7 @@ export const MESSAGES: Record<string, MessageRow> = {
     "Tus notas siguen en el disco. Recarga la ventana o envía los detalles de abajo al desarrollador.",
   ],
   "Logged to: {path}": ["已记录到：{path}", "已記錄到：{path}", "記録先：{path}", "Registrado en: {path}"],
-  "Search titles and text": ["搜索标题与正文", "搜尋標題與內文", "タイトルと本文を検索", "Buscar títulos y texto"],
+  "Search titles and text": ["搜索标题与正文，标题支持拼音和首字母", "搜尋標題與內文，標題支援拼音和首字母", "タイトルと本文を検索", "Buscar títulos y texto"],
   "Search notes": ["搜索文档", "搜尋文件", "ノートを検索", "Buscar notas"],
   "Search for a command…": ["搜索要执行的操作…", "搜尋要執行的操作…", "実行するコマンドを検索…", "Buscar un comando…"],
   "No matching commands": ["没有匹配的操作", "沒有符合的操作", "一致するコマンドはありません", "No hay comandos coincidentes"],

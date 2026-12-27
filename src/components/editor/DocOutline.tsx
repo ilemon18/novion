@@ -54,7 +54,11 @@ export function DocOutline({ items, editor, scrollRef, onClose }: Props) {
   const t = useT();
   const [activePos, setActivePos] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
-  const tree = useMemo(() => buildTree(items), [items]);
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
+  const tree = useMemo(() => buildTree(term
+    ? items.filter(item => item.text.toLowerCase().includes(term))
+    : items), [items, term]);
 
   // scroll-spy: the last heading above the reading line is the current one
   useEffect(() => {
@@ -158,7 +162,7 @@ export function DocOutline({ items, editor, scrollRef, onClose }: Props) {
       const { item } = node;
       const active = activePos === item.pos;
       const hasChildren = node.children.length > 0;
-      const open = !collapsed.has(item.pos);
+      const open = !!term || !collapsed.has(item.pos);
       return (
         <div key={`${item.pos}-${item.level}`}>
           <div
@@ -170,7 +174,7 @@ export function DocOutline({ items, editor, scrollRef, onClose }: Props) {
             )}
             style={{ paddingLeft: 4 + depth * 12 }}
           >
-            {hasChildren ? (
+            {hasChildren && !term ? (
               <button
                 type="button"
                 aria-label={open ? t("Collapse") : t("Expand")}
@@ -203,7 +207,7 @@ export function DocOutline({ items, editor, scrollRef, onClose }: Props) {
     <aside className="relative z-30 flex w-[204px] shrink-0 flex-col border-l border-border/70">
       <div className="flex h-10 shrink-0 items-center gap-1 pl-3 pr-[calc(0.375rem+var(--agent-space,0px))]">
         <span className="flex-1 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-          {t("Outline")}
+          {t("Outline")} · {items.length}
         </span>
         <button
           type="button"
@@ -216,10 +220,13 @@ export function DocOutline({ items, editor, scrollRef, onClose }: Props) {
         </button>
       </div>
 
+      <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+        placeholder={t("Filter headings")} aria-label={t("Filter headings")}
+        className="mx-2 mb-2 rounded-md bg-muted px-2 py-1 text-xs focus-visible:ring-2 focus-visible:ring-brand" />
       <div className="scroller min-h-0 flex-1 overflow-y-auto px-1.5 pb-8">
-        {items.length === 0 ? (
+        {tree.length === 0 ? (
           <p className="px-2 py-3 text-[11.5px] leading-relaxed text-muted-foreground/80">
-            {t("No headings")}
+            {term ? t("No matches") : t("No headings")}
           </p>
         ) : (
           renderNodes(tree, 0)

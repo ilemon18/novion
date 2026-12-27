@@ -2,29 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, Folder, FolderPlus, LayoutGrid, List, Plus } from "lucide-react";
 import { useT } from "@/i18n";
 import { api, type TreeNode } from "@/lib/tauri";
-import { docText } from "@/lib/doc-text";
-import { useWorkspace } from "@/store/workspace";
 
-function Summary({ id, date }: { id: string; date: number }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [preview, setPreview] = useState<{ text: string; date: number }>();
-  useEffect(() => {
-    let live = true;
-    const observer = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      observer.disconnect();
-      void api.readDoc(id).then(doc => {
-        if (live) setPreview({ text: docText(doc.content).trim().slice(0, 180), date: doc.updatedAt });
-      }).catch(() => undefined);
-    });
-    observer.observe(ref.current!);
-    return () => { live = false; observer.disconnect(); };
-  }, [id]);
-  return <span ref={ref} className="block text-muted-foreground">
-    <span className="line-clamp-2 text-xs leading-5">{preview?.text}</span>
-    <span className="text-[11px]">{new Date(Math.max(date, preview?.date ?? 0)).toLocaleDateString()}</span>
-  </span>;
-}
+import { useWorkspace } from "@/store/workspace";
 
 export function FolderView({ folder }: { folder: TreeNode }) {
   const t = useT();
@@ -35,25 +14,56 @@ export function FolderView({ folder }: { folder: TreeNode }) {
   const [grid, setGrid] = useState(() => localStorage.getItem("novion:folder-grid") === "1");
   const ids = children[folder.id] ?? [];
   const [dates, setDates] = useState<Record<string, number>>({});
-  // Body writes update the file without rewriting workspace.json. Bound the
-  // number of concurrent stamp requests, especially over a shared workspace.
+  const container = useRef<HTMLDivElement>(null);
+  const [previews, setPreviews] = useState<Record<string, string>>({});
   const orderKey = JSON.stringify(ids);
+  useEffect(() => {
+    let live = true;
+    const pending = new Set<string>();
+    let busy = false;
+    async function flush() {
+      if (busy) return;
+      busy = true;
+      while (live && pending.size) {
+        const batch = [...pending].slice(0, 32);
+        batch.forEach(id => pending.delete(id));
+        try {
+          const rows = await api.docSummaries(batch, true);
+          if (live) {
+            setPreviews(old => ({ ...old, ...Object.fromEntries(rows.map(r => [r.id, r.text])) }));
+            setDates(old => ({ ...old, ...Object.fromEntries(rows.map(r => [r.id, r.updatedAt])) }));
+          }
+        } catch { /* the titles remain usable offline */ }
+      }
+      busy = false;
+    }
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const id = entry.target.getAttribute("data-preview");
+        if (!id || !entry.isIntersecting) continue;
+        observer.unobserve(entry.target);
+        if (!(id in previews)) pending.add(id);
+      }
+      void flush();
+    });
+    container.current?.querySelectorAll("[data-preview]").forEach(el => observer.observe(el));
+    return () => { live = false; observer.disconnect(); };
+  }, [orderKey, query, grid]);
+
   useEffect(() => {
     if (sort !== "date") return;
     let live = true;
-    const pending = [...ids];
-    const result: Record<string, number> = {};
-    async function worker() {
-      while (live && pending.length) {
-        const id = pending.pop()!;
-        if (useWorkspace.getState().nodes[id]?.kind !== "doc") continue;
+    const docs = ids.filter(id => nodes[id]?.kind === "doc");
+    void (async () => {
+      const result: Record<string, number> = {};
+      for (let i = 0; live && i < docs.length; i += 128) {
         try {
-          const stamp = await api.docStamp(id);
-          if (stamp.exists) result[id] = stamp.mtimeMs;
-        } catch { /* fall back to the tree timestamp */ }
+          for (const row of await api.docSummaries(docs.slice(i, i + 128), false))
+            result[row.id] = row.updatedAt;
+        } catch { /* fall back to tree timestamps */ }
       }
-    }
-    void Promise.all(Array.from({ length: 4 }, worker)).then(() => { if (live) setDates(result); });
+      if (live) setDates(result);
+    })();
     return () => { live = false; };
   }, [sort, orderKey]);
   const dateOf = (node: TreeNode) => Math.max(node.updatedAt, dates[node.id] ?? 0);
@@ -83,7 +93,7 @@ export function FolderView({ folder }: { folder: TreeNode }) {
         </button>
       </div>
       {!items.length && <p className="py-10 text-center text-sm text-muted-foreground">{query ? t("No matches") : t("This folder is empty")}</p>}
-      <div className={grid ? "grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-3" : "divide-y"}>
+      <div ref={container} className={grid ? "grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-3" : "divide-y"}>
         {items.map(n => {
           const Icon = n.kind === "folder" ? Folder : FileText;
           return <button key={n.id} onClick={() => useWorkspace.getState().reveal(n.id)}
@@ -91,7 +101,10 @@ export function FolderView({ folder }: { folder: TreeNode }) {
             <Icon className="mt-0.5 size-4 shrink-0 text-brand" />
             <span className="min-w-0 flex-1 space-y-1">
               <span className="block truncate text-sm font-medium">{n.name || t("Untitled")}</span>
-              {n.kind === "doc" ? <Summary id={n.id} date={dateOf(n)} /> :
+              {n.kind === "doc" ? <span data-preview={n.id} className="block text-muted-foreground">
+                <span className="line-clamp-2 text-xs leading-5">{previews[n.id]}</span>
+                <span className="text-[11px]">{new Date(dateOf(n)).toLocaleDateString()}</span>
+              </span> :
                 <span className="block text-[11px] text-muted-foreground">{new Date(n.updatedAt).toLocaleDateString()}</span>}
             </span>
           </button>;

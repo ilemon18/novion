@@ -129,6 +129,10 @@ export function SearchDialog() {
   const seq = useRef(0);
   const scope = folderId || undefined;
   const root = useWorkspace(s => s.rootPath);
+  // Queries can contain private text. Keep only successful searches for
+  // the current workspace in memory, and discard them on a workspace switch.
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => setRecent([]), [root]);
   const request = JSON.stringify([root, query, scope, titleOnly, week, attempt]);
   const [completed, setCompleted] = useState("");
   const pending = loading || completed !== request;
@@ -184,6 +188,8 @@ export function SearchDialog() {
   const openHit = useCallback(
     (hit: SearchHit | undefined) => {
       if (!hit) return;
+      const value = query.trim();
+      if (value) setRecent(items => [value, ...items.filter(q => q !== value)].slice(0, 5));
       const term = bodyTerm(query, hit.snippet);
       setFindSeed(titleOnly ? null : term || null);
       reveal(hit.id);
@@ -271,6 +277,12 @@ export function SearchDialog() {
           <span className="ml-auto text-xs text-muted-foreground" aria-live="polite">{results.length || ""}{(results.length === 40 || (!query.trim() && results.length === 24)) && "+"}</span>
         </div>
 
+        {!query && recent.length > 0 && <div className="flex items-center gap-2 border-b px-4 py-1.5 text-xs text-muted-foreground">
+          <span className="shrink-0">{t("Recent searches")}</span>
+          {recent.map(value => <button key={value} title={value} className="truncate rounded bg-muted px-2 py-1 hover:text-brand"
+            onClick={() => { setQuery(value); inputRef.current?.focus(); }}>{value}</button>)}
+          <button className="ml-auto shrink-0 hover:text-brand" onClick={() => setRecent([])}>{t("Clear")}</button>
+        </div>}
         <div className="flex min-h-0 h-[54vh]">
         <div ref={listRef} className="scroller scroll-pane min-w-0 flex-1 overflow-y-auto p-1.5">
           {error && !pending && <div role="alert" className="p-4 text-center text-sm text-destructive">

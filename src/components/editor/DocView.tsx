@@ -14,7 +14,7 @@ import {
   PinOff,
   RotateCcw,
 } from "lucide-react";
-import { api, matchesWorkspaceRoute, errorCode, errorMessage, type Backlink } from "@/lib/tauri";
+import { api, matchesWorkspaceRoute, errorCode, errorMessage, type Backlink, type SearchHit } from "@/lib/tauri";
 import { saveQueue, documentKey } from "@/lib/save-scheduler";
 import { clearActiveEditor, setActiveEditor } from "@/lib/editor-registry";
 import { emitDocSaved, onDocChanged } from "./doc-events";
@@ -83,7 +83,7 @@ const BLANK_CLICK_SKIP = [
   "[data-no-focus]",
 ].join(",");
 
-export default function DocView({ docId, active = true }: { docId: string; active?: boolean }) {
+export default function DocView({ docId, active = true, visible = active }: { docId: string; active?: boolean; visible?: boolean }) {
   const t = useT();
   const rootPath = useWorkspace((s) => s.rootPath);
   const node = useWorkspace((s) => s.nodes[docId]);
@@ -182,7 +182,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
   const outlineVisible = features.outline && outlineOpen;
   const scrollRef = useRef<HTMLDivElement>(null);
   const sidebarOpen = useUi(s => s.sidebarOpen);
-  useReadingPosition(scrollRef, editor, active, rootPath, docId);
+  useReadingPosition(scrollRef, editor, visible, rootPath, docId);
   /** the body block: blank clicks at or below this point focus the editor */
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -489,7 +489,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
    * banner or waits for the save/conflict path.
    */
   useEffect(() => {
-    if (!active || loaded?.docId !== docId) return;
+    if (!visible || loaded?.docId !== docId) return;
     let alive = true;
     const tick = async () => {
       try {
@@ -558,7 +558,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       alive = false;
       window.clearInterval(timer);
     };
-  }, [active, docId, docKey, loaded?.docId, reloadFromDisk, sharedMode]);
+  }, [visible, docId, docKey, loaded?.docId, reloadFromDisk, sharedMode]);
 
   // a global search hit asks the visible document to open find on its term
   useEffect(() => {
@@ -1055,6 +1055,9 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                 )}
               </div>
 
+              {active && nodeName.trim() && !trashed && !focusMode && (
+                <Mentions key={nodeName + revision} id={docId} />
+              )}
               {backlinks.length > 0 && (
                 <section className="mt-10 border-t border-border/70 pt-3">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
@@ -1067,6 +1070,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                       <li key={link.id}>
                         <button
                           type="button"
+                          title={link.context}
                           onClick={() => useWorkspace.getState().reveal(link.id)}
                           className="group flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent/60"
                         >
@@ -1076,7 +1080,7 @@ export default function DocView({ docId, active = true }: { docId: string; activ
                               {link.title || t("Untitled")}
                             </span>
                             {link.context && (
-                              <span className="mt-0.5 line-clamp-1 block text-[11.5px] text-muted-foreground">
+                              <span className="mt-0.5 line-clamp-1 group-hover:line-clamp-4 group-focus:line-clamp-4 text-[11.5px] text-muted-foreground">
                                 {link.context}
                               </span>
                             )}
@@ -1130,4 +1134,32 @@ export default function DocView({ docId, active = true }: { docId: string; activ
       )}
     </div>
   );
+}
+
+function Mentions({ id }: { id: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [hits, setHits] = useState<SearchHit[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    setError("");
+    setHits(undefined);
+    void api.unlinkedMentions(id).then(rows => {
+      if (live) setHits(rows);
+    }).catch(err => { if (live) setError(errorMessage(err)); });
+    return () => { live = false; };
+  }, [id, open]);
+  return <section className="mt-8 text-xs text-muted-foreground">
+    <button className="hover:text-brand" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {open ? "▾ " : "▸ "}{t("Unlinked mentions")}
+    </button>
+    {open && (error || (hits ? hits.length ? hits.map(hit =>
+      <button key={hit.id} className="mt-1 block w-full rounded p-2 text-left hover:bg-accent"
+        onClick={() => useWorkspace.getState().reveal(hit.id)}>
+        <strong className="block text-foreground">{hit.title || t("Untitled")}</strong>
+        {hit.snippet}
+      </button>) : <p>{t("No matches")}</p> : "…"))}
+  </section>;
 }

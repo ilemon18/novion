@@ -22,9 +22,20 @@ import { cn } from "@/lib/utils";
 import { useAgent, type AgentUiMessage } from "@/store/agent";
 import { useRemote } from "@/store/remote";
 import { useUi } from "@/store/ui";
-import { useWorkspace } from "@/store/workspace";
+import { isTrashed, useWorkspace } from "@/store/workspace";
 
-function MessageText({ text }: { text: string }) {
+function Citation({ id }: { id: string }) {
+  const t = useT();
+  const source = useWorkspace(s => s.nodes[id]?.kind === "doc" && !isTrashed(s.nodes, id) ? s.nodes[id] : null);
+  if (!source) return <span className="text-muted-foreground">[{t("Source unavailable")}]</span>;
+  return <button type="button" onClick={() => useWorkspace.getState().reveal(id)}
+    className="mx-0.5 max-w-full truncate rounded bg-brand-soft px-1.5 align-middle text-xs text-brand hover:underline">
+    {source.name || t("Untitled")}
+  </button>;
+}
+
+function MessageText({ text, sources = [] }: { text: string; sources?: string[] }) {
+  const t = useT();
   const parts = text.split(/(```[\s\S]*?```)/g).filter(Boolean);
   return (
     <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed">
@@ -45,8 +56,11 @@ function MessageText({ text }: { text: string }) {
           const content = line.replace(/^#{1,4} +/, "").replace(/^[-*] +/, "• ");
           return (
             <div key={`${index}-${row}`} className={cn("min-h-2", heading && "text-sm font-semibold")}>
-              {content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((token, i) =>
-                i % 2 === 0 ? token : token.startsWith("`")
+              {content.split(/(\[\[doc:[a-zA-Z0-9_-]+\]\]|\*\*[^*]+\*\*|`[^`]+`)/g).map((token, i) =>
+                i % 2 === 0 ? token : token.startsWith("[[doc:") ? (sources.includes(token.slice(6, -2))
+                  ? <Citation key={i} id={token.slice(6, -2)} />
+                  : <span key={i} className="text-muted-foreground">[{t("Source unavailable")}]</span>)
+                  : token.startsWith("`")
                   ? <code key={i} className="rounded bg-background px-1 font-mono text-xs">{token.slice(1, -1)}</code>
                   : <strong key={i}>{token.slice(2, -2)}</strong>
               )}
@@ -147,8 +161,12 @@ function MessageRow({ message, runId }: { message: AgentUiMessage; runId: string
         {message.text ? (
           user
             ? <div className="whitespace-pre-wrap text-[13px] [overflow-wrap:anywhere]">{message.text}</div>
-            : <MessageText text={message.text} />
+            : <MessageText text={message.text} sources={message.sources} />
         ) : message.streaming && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+        {!!message.sources?.length && <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          {t("Notes read")}
+          {message.sources.map(id => <Citation key={id} id={id} />)}
+        </div>}
         {reply && message.text && <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" onClick={() => apply(false)}>{t("Replace selection")}</Button>
           <Button size="sm" variant="outline" onClick={() => apply(true)}>{t("Insert below")}</Button>
@@ -434,6 +452,19 @@ export function AgentSidebar() {
           )}
 
           <div className="shrink-0 p-3">
+            {!selection && <select aria-label={t("Workspace actions")} value=""
+              className="mb-2 w-full rounded-md bg-muted px-2 py-1 text-xs"
+              disabled={!!runId || sending}
+              onChange={event => {
+                const task = event.target.value;
+                setText(current => task + " " + current);
+                input.current?.focus();
+              }}>
+              <option value="" disabled>{t("Workspace actions")}</option>
+              <option>{t("Search notes and cite sources for")}</option>
+              <option>{t("Summarize and group notes about")}</option>
+              <option>{t("Suggest links between notes about")}</option>
+            </select>}
             {selection ? <div className="mb-2 flex items-start gap-2 rounded-lg bg-brand-soft p-2 text-xs">
               <span className="line-clamp-3 flex-1 break-all">{selection.text}</span>
               <button aria-label={t("Cancel")} onClick={() => useAgent.setState({ selectionDraft: null })}><X className="size-4" /></button>

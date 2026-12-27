@@ -226,6 +226,8 @@ fn is_mutating(name: &str) -> bool {
             | "read_doc"
             | "read_doc_snapshot"
             | "doc_stamp"
+            | "doc_summaries"
+            | "unlinked_mentions"
             | "workspace_stamp"
             | "search_docs"
             | "backlinks_doc"
@@ -361,6 +363,13 @@ async fn dispatch(app: &AppHandle<Wry>, name: &str, args: &Value) -> AppResult<V
             .await?
         ),
         "doc_stamp" => value!(crate::docs::doc_stamp(app.clone(), arg(args, "id")?).await?),
+        "unlinked_mentions" => {
+            value!(crate::search::unlinked_mentions(app.clone(), arg(args, "id")?).await?)
+        }
+        "doc_summaries" => value!(
+            crate::search::doc_summaries(app.clone(), arg(args, "ids")?, arg(args, "preview")?)
+                .await?
+        ),
         "workspace_stamp" => value!(crate::docs::workspace_stamp(app.clone()).await?),
         "search_docs" => {
             value!(

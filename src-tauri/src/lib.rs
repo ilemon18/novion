@@ -72,6 +72,8 @@ pub fn run() {
             docs::doc_stamp,
             docs::workspace_stamp,
             search::search_docs,
+            search::doc_summaries,
+            search::unlinked_mentions,
             links::backlinks_doc,
             storage::get_storage_state,
             storage::set_storage,

@@ -252,6 +252,7 @@ async fn run_inner(
         ));
     }
     let mut messages = history_messages(chat);
+    let mut sources = Vec::new();
     let mut visible_text = String::new();
     let mut tool_result_budget = MAX_RUN_TOOL_RESULT_CHARS;
 
@@ -278,7 +279,7 @@ async fn run_inner(
             } else {
                 visible_text
             };
-            let message = chat.push("assistant", text.clone());
+            let message = chat.push_with_sources("assistant", text, sources);
             let _ = store::save_chat(app, workspace, chat).await;
             return Ok(message);
         }
@@ -336,7 +337,16 @@ async fn run_inner(
                     },
                 );
                 let content = match client.call_tool(&call).await {
-                    Ok(text) => trim_tool_result(text, &mut tool_result_budget),
+                    Ok(text) => {
+                        if call.name == "get_note" && tool_result_budget > 0 {
+                            if let Some(id) = arguments.get("note_id").and_then(Value::as_str) {
+                                if !sources.iter().any(|source| source == id) {
+                                    sources.push(id.to_string());
+                                }
+                            }
+                        }
+                        trim_tool_result(text, &mut tool_result_budget)
+                    }
                     Err(error) => format!("Tool failed: {}", error.message),
                 };
                 let ok = !content.starts_with("Tool failed:");

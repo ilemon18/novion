@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_TABS,
+  currentSplit,
+  splitTabs,
   addTab,
   closeOthers,
   closeToRight,
@@ -173,4 +175,15 @@ describe("moveTab", () => {
     writeTabs(store, "/one", moved);
     expect(readTabs(store, "/one")).toEqual(memory(["c", "a", "b"], ["b"]));
   });
+});
+
+it("keeps panes stable on focus changes and clears a split when a tab leaves", () => {
+  const open = ["a", "b", "c"];
+  const pair = splitTabs("a", open, ["a", "closed", "c"]);
+  expect(pair).toEqual(["a", "c"]);
+  expect(currentSplit(pair, "c", open)).toBe(pair);
+  expect(currentSplit(pair, "b", open)).toBeNull();
+  expect(currentSplit(pair, "a", ["a", "b"])).toBeNull();
+  expect(splitTabs("a", ["a"], ["a"])).toBeNull();
+  expect(splitTabs("a", open, [])).toEqual(["a", "b"]);
 });

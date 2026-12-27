@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
+use futures_util::{stream, StreamExt};
+use pinyin::ToPinyin;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -36,7 +38,7 @@ struct CacheEntry {
     lower: Arc<str>,
 }
 
-/// Doc id -> extracted plain text. Keyed by (mtime, size) so edits invalidate
+/// Workspace-qualified file path -> extracted plain text. Keyed by (mtime, size) so edits invalidate
 /// themselves without any extra bookkeeping.
 ///
 /// This is a pure cache: it is capped so a large workspace can never pin all
@@ -68,7 +70,7 @@ fn cache() -> &'static Mutex<TextCache> {
 // and is validated by (mtime, size) on each query — an external edit is picked
 // up exactly like before, it just does not cost a full rebuild.
 
-const INDEX_VERSION: u32 = 1;
+const INDEX_VERSION: u32 = 2;
 /// One pathological document must not push the index past a sensible size.
 const INDEX_DOC_CHARS: usize = 256 * 1024;
 const INDEX_FILE_LIMIT: usize = 64 * 1024 * 1024;
@@ -140,7 +142,7 @@ fn index_path<R: Runtime>(app: &AppHandle<R>, root: &str) -> Option<PathBuf> {
 
 /// The current entries for this workspace, loading the disk file on the first
 /// call after launch. Clones are cheap: the text is shared through `Arc`.
-async fn ensure_loaded<R: Runtime>(app: &AppHandle<R>, paths: &Paths) -> HashMap<String, MemEntry> {
+async fn ensure_loaded(path: Option<PathBuf>, paths: &Paths) -> HashMap<String, MemEntry> {
     let root = paths.root.to_string_lossy().to_string();
     if let Ok(guard) = disk_index().lock() {
         if let Some(existing) = guard.as_ref() {
@@ -150,7 +152,6 @@ async fn ensure_loaded<R: Runtime>(app: &AppHandle<R>, paths: &Paths) -> HashMap
         }
     }
 
-    let path = index_path(app, &root);
     let stored = match &path {
         Some(file) => tokio::fs::read(file)
             .await
@@ -220,32 +221,48 @@ fn apply_updates(
     if path.as_os_str().is_empty() {
         return;
     }
-    let mut entries: Vec<StoredEntry> = index
-        .entries
-        .iter()
-        .map(|(id, entry)| StoredEntry {
-            id: id.clone(),
-            mtime: entry.mtime,
-            len: entry.len,
-            text: entry.text.to_string(),
-        })
-        .collect();
-    entries.sort_by(|a, b| a.id.cmp(&b.id));
-    let stored = StoredIndex {
-        version: INDEX_VERSION,
-        root: root.to_string(),
-        entries,
-    };
+    // Coalesce bursts. Copy Arc handles under the lock, serialize off the query path.
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    use std::sync::atomic::Ordering;
+    let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     drop(guard);
-
-    let Ok(bytes) = serde_json::to_vec(&stored) else {
-        return;
-    };
-    if bytes.len() > INDEX_FILE_LIMIT {
-        return;
-    }
     tauri::async_runtime::spawn(async move {
-        let _ = crate::atomic::write_atomic(&path, &bytes).await;
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        static WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _writer = WRITER.lock().await;
+        if GENERATION.load(Ordering::Relaxed) != generation {
+            return;
+        }
+        let Some((root, snapshot)) = disk_index().lock().ok().and_then(|g| {
+            g.as_ref()
+                .filter(|i| i.path == path)
+                .map(|i| (i.root.clone(), i.entries.clone()))
+        }) else {
+            return;
+        };
+        let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || {
+            let entries = snapshot
+                .into_iter()
+                .map(|(id, e)| StoredEntry {
+                    id,
+                    mtime: e.mtime,
+                    len: e.len,
+                    text: e.text.to_string(),
+                })
+                .collect();
+            serde_json::to_vec(&StoredIndex {
+                version: INDEX_VERSION,
+                root,
+                entries,
+            })
+        })
+        .await
+        else {
+            return;
+        };
+        if bytes.len() <= INDEX_FILE_LIMIT {
+            let _ = crate::atomic::write_atomic(&path, &bytes).await;
+        }
     });
 }
 
@@ -385,7 +402,7 @@ fn snippet_around(text: &str, text_lower: &str, terms: &[String]) -> String {
     for term in terms {
         if let Some(pos) = text_lower.find(term.as_str()) {
             at = Some(match at {
-                Some((best, _)) if best <= pos => (best, term.len()),
+                Some(best) if best.0 <= pos => best,
                 _ => (pos, term.len()),
             });
         }
@@ -641,11 +658,156 @@ fn scope_before_limit_uses_ids_even_for_identically_named_folders() {
     let hits: Vec<_> = (0..50)
         .filter(|i| {
             let parent = if *i < 48 { "other" } else { "child" };
-            within_folder(Some(parent), "target", |id| (id == "child").then_some("target"))
+            within_folder(Some(parent), "target", |id| {
+                (id == "child").then_some("target")
+            })
         })
         .take(40)
         .collect();
     assert_eq!(hits, vec![48, 49]);
+}
+
+/// Subsequence match with a gap penalty: `nvn` matches `novion`.
+///
+/// Only titles go through this — over a whole document almost any short
+/// sequence of characters would hit, and the result would stop meaning
+/// anything.
+fn fuzzy_score(haystack: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() {
+        return None;
+    }
+    let mut iter = haystack.chars().enumerate();
+    let mut last: Option<usize> = None;
+    let mut gaps = 0usize;
+    for target in needle.chars() {
+        let mut found = false;
+        for (index, candidate) in iter.by_ref() {
+            if candidate == target {
+                if let Some(previous) = last {
+                    gaps += index.saturating_sub(previous + 1);
+                }
+                last = Some(index);
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    Some(gaps)
+}
+
+fn title_score(title: &str, term: &str) -> Option<i64> {
+    if title.contains(term) {
+        Some(120)
+    } else if phonetic_match(title, term) {
+        Some(75)
+    } else {
+        fuzzy_score(title, term).map(|gaps| (80 - gaps as i64).max(20))
+    }
+}
+
+fn phonetic_match(title: &str, term: &str) -> bool {
+    if title.is_ascii() || term.len() < 2 || !term.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    let mut full = String::new();
+    let mut initials = String::new();
+    for c in title.chars() {
+        if let Some(py) = c.to_pinyin() {
+            full.push_str(py.plain());
+            if let Some(first) = py.plain().chars().next() {
+                initials.push(first)
+            }
+        } else if !c.is_whitespace() {
+            full.push(c);
+            initials.push(c);
+        }
+    }
+    full.contains(term) || initials.contains(term)
+}
+
+fn fits_index(text: &str) -> bool {
+    text.len() <= INDEX_DOC_CHARS || text.chars().nth(INDEX_DOC_CHARS).is_none()
+}
+
+#[test]
+fn complete_index_and_chinese_titles() {
+    assert!(phonetic_match("项目计划", "xmjh"));
+    assert!(phonetic_match("项目计划", "xiangmu"));
+    assert!(!phonetic_match("项目计划", "xyz"));
+    let prefix = "文".repeat(INDEX_DOC_CHARS);
+    assert!(fits_index(&prefix));
+    assert!(!fits_index(&(prefix + "尾")));
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    id: String,
+    updated_at: u64,
+    text: String,
+}
+
+#[tauri::command]
+pub async fn doc_summaries<R: Runtime>(
+    app: AppHandle<R>,
+    ids: Vec<String>,
+    preview: bool,
+) -> AppResult<Vec<Summary>> {
+    let paths = Paths::new(workspace_root(&app)?);
+    summaries_at(&paths, ids, preview).await
+}
+
+async fn summaries_at(paths: &Paths, ids: Vec<String>, preview: bool) -> AppResult<Vec<Summary>> {
+    let root = paths.root.to_string_lossy();
+    let files = ids
+        .into_iter()
+        .take(128)
+        .filter_map(|id| Some((paths.doc_file(&id).ok()?, id)));
+    let rows = stream::iter(files)
+        .map(|(file, id)| {
+            let root = &root;
+            async move {
+                let meta = tokio::fs::metadata(&file).await.ok()?;
+                let updated_at = meta
+                    .modified()
+                    .ok()?
+                    .duration_since(UNIX_EPOCH)
+                    .ok()?
+                    .as_millis() as u64;
+                let mut text = String::new();
+                if preview {
+                    let cached = disk_index().lock().ok().and_then(|g| {
+                        let entry = g
+                            .as_ref()
+                            .filter(|i| i.root == root.as_ref())?
+                            .entries
+                            .get(&id)?;
+                        (entry.mtime == updated_at && entry.len == meta.len())
+                            .then(|| entry.text.clone())
+                    });
+                    if let Some(body) = cached {
+                        text = body.chars().take(180).collect()
+                    } else {
+                        let doc = read_json::<DocFile>(&file).await.ok()?;
+                        collect_text(&doc.content, &mut text);
+                        text = text.trim().chars().take(180).collect();
+                    }
+                }
+                Some(Summary {
+                    id,
+                    updated_at,
+                    text,
+                })
+            }
+        })
+        .buffer_unordered(6)
+        .filter_map(|row| async move { row })
+        .collect()
+        .await;
+    Ok(rows)
 }
 
 #[tauri::command]
@@ -656,8 +818,55 @@ pub async fn search_docs<R: Runtime>(
     titles_only: Option<bool>,
 ) -> AppResult<Vec<SearchHit>> {
     let paths = Paths::new(workspace_root(&app)?);
+    let location = index_path(&app, &paths.root.to_string_lossy());
+    search(&paths, location, query, folder_id, titles_only, None).await
+}
+
+#[tauri::command]
+pub async fn unlinked_mentions<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> AppResult<Vec<SearchHit>> {
+    let paths = Paths::new(workspace_root(&app)?);
     let ws = workspace::load_shared(&paths).await?;
-    let mut q = parse_query(query.trim());
+    let Some(target) = ws
+        .nodes
+        .iter()
+        .find(|n| n.id == id && n.kind == NodeKind::Doc)
+    else {
+        return Ok(vec![]);
+    };
+    let title = target.name.trim().to_string();
+    if title.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut excluded: HashSet<_> = crate::links::backlinks_doc(app.clone(), id.clone())
+        .await?
+        .into_iter()
+        .map(|l| l.id)
+        .collect();
+    excluded.insert(id);
+    let location = index_path(&app, &paths.root.to_string_lossy());
+    search(&paths, location, title, None, None, Some(excluded)).await
+}
+
+async fn search(
+    paths: &Paths,
+    location: Option<PathBuf>,
+    query: String,
+    folder_id: Option<String>,
+    titles_only: Option<bool>,
+    excluded: Option<HashSet<String>>,
+) -> AppResult<Vec<SearchHit>> {
+    let ws = workspace::load_shared(paths).await?;
+    let mut q = if excluded.is_some() {
+        Query {
+            terms: vec![lower(&query)],
+            ..Default::default()
+        }
+    } else {
+        parse_query(query.trim())
+    };
     if titles_only.unwrap_or(false) {
         q.title_terms.append(&mut q.terms);
     }
@@ -673,7 +882,24 @@ pub async fn search_docs<R: Runtime>(
     let docs: Vec<&crate::models::Node> = ws
         .nodes
         .iter()
-        .filter(|n| n.kind == NodeKind::Doc && !workspace::in_trash(&ws.nodes, &n.id))
+        .filter(|n| {
+            n.kind == NodeKind::Doc && {
+                let mut cursor = Some(*n);
+                for _ in 0..=128 {
+                    let Some(node) = cursor else { return true };
+                    if node.trashed_at.is_some()
+                        || node.builtin == Some(crate::models::Builtin::Trash)
+                    {
+                        return false;
+                    }
+                    cursor = node
+                        .parent_id
+                        .as_deref()
+                        .and_then(|p| index.get(p).copied());
+                }
+                false
+            }
+        })
         .collect();
 
     // (id, title, text, lowercased text, updatedAt)
@@ -683,45 +909,84 @@ pub async fn search_docs<R: Runtime>(
     // Seed from the persisted index; entries whose stamp still matches are
     // handed out without touching the document file at all.
     let root_key = paths.root.to_string_lossy().to_string();
-    let persisted = ensure_loaded(&app, &paths).await;
+    let metadata_only = q.terms.is_empty();
+    let persisted = if metadata_only {
+        HashMap::new()
+    } else {
+        ensure_loaded(location, paths).await
+    };
     let live: HashSet<String> = docs.iter().map(|node| node.id.clone()).collect();
     let mut updates: Vec<(String, u64, u64, Arc<str>, Arc<str>)> = Vec::new();
-    for node in docs {
-        if let Some(folder) = &folder_id {
-            if !within_folder(node.parent_id.as_deref(), folder, |id| {
-                index.get(id).and_then(|n| n.parent_id.as_deref())
-            }) {
-                continue;
+    let candidates = docs
+        .into_iter()
+        .filter_map(|node| {
+            if let Some(folder) = &folder_id {
+                if !within_folder(node.parent_id.as_deref(), folder, |id| {
+                    index.get(id).and_then(|n| n.parent_id.as_deref())
+                }) {
+                    return None;
+                }
             }
-        }
-        let id = node.id.as_str().to_string();
-        // folder filters are answered from the tree alone: no need to read the
-        // body of a document that is not in the requested folder
-        if let Some(path) = &q.path {
-            if !breadcrumb(&index, &node.id).contains(path.as_str()) {
-                continue;
+            if !q.title_terms.is_empty() {
+                let title = lower(&node.name);
+                if q.title_terms
+                    .iter()
+                    .any(|term| title_score(&title, term).is_none())
+                {
+                    return None;
+                }
             }
-        }
-        let Ok(file) = paths.doc_file(&id) else {
+            // folder filters are answered from the tree alone: no need to read the
+            // body of a document that is not in the requested folder
+            if let Some(path) = &q.path {
+                if !breadcrumb(&index, &node.id).contains(path.as_str()) {
+                    return None;
+                }
+            }
+            Some((
+                node.id.clone(),
+                node.name.clone(),
+                node.updated_at,
+                paths.doc_file(&node.id).ok()?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let mut files = stream::iter(candidates)
+        .map(|(id, name, tree_time, file)| async move {
+            let meta = tokio::fs::metadata(&file).await.ok()?;
+            Some((id, name, tree_time, file, meta))
+        })
+        .buffered(12);
+    while let Some(row) = files.next().await {
+        let Some((id, name, tree_time, file, meta)) = row else {
             continue;
         };
-        let Ok(meta) = tokio::fs::metadata(&file).await else {
-            continue;
-        };
+
         let mtime = meta
             .modified()
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as u64)
-            .unwrap_or(node.updated_at);
+            .unwrap_or(tree_time);
         let len = meta.len();
 
+        let updated_at = mtime.max(tree_time);
+        if q.updated_after.is_some_and(|a| updated_at < a)
+            || q.updated_before.is_some_and(|b| updated_at > b)
+        {
+            continue;
+        }
+        if metadata_only {
+            bodies.push((id, name, Arc::from(""), Arc::from(""), updated_at));
+            continue;
+        }
+        let key = file.to_string_lossy().into_owned();
         let cached = persisted
             .get(&id)
             .filter(|entry| entry.mtime == mtime && entry.len == len)
             .map(|entry| (entry.text.clone(), entry.lower.clone()))
             .or_else(|| match cache().lock() {
-                Ok(map) => map.get(&id, mtime, len),
+                Ok(map) => map.get(&key, mtime, len),
                 Err(_) => None,
             });
 
@@ -736,34 +1001,24 @@ pub async fn search_docs<R: Runtime>(
                         let text_lower = Arc::<str>::from(lower(&text));
                         (text, text_lower)
                     }
-                    Err(_) => (Arc::<str>::from(""), Arc::<str>::from("")),
+                    Err(_) => {
+                        // Temporary read failures must not poison either cache.
+                        bodies.push((id, name, Arc::from(""), Arc::from(""), updated_at));
+                        continue;
+                    }
                 };
                 if let Ok(mut map) = cache().lock() {
-                    map.insert(id.clone(), mtime, len, text.clone(), text_lower.clone());
+                    map.insert(key, mtime, len, text.clone(), text_lower.clone());
                 }
-                // cap one huge document instead of refusing to index it: the
-                // first `INDEX_DOC_CHARS` still answer normal searches
-                let stored_text = text.chars().take(INDEX_DOC_CHARS).collect::<String>();
-                let stored = Arc::<str>::from(stored_text);
-                let stored_lower = Arc::<str>::from(lower(&stored));
-                updates.push((id.clone(), mtime, len, stored, stored_lower));
+                // Oversize documents only use the bounded full-text cache.
+                if fits_index(&text) {
+                    updates.push((id.clone(), mtime, len, text.clone(), text_lower.clone()));
+                }
                 (text, text_lower)
             }
         };
 
-        let updated_at = mtime.max(node.updated_at);
-        if let Some(after) = q.updated_after {
-            if updated_at < after {
-                continue;
-            }
-        }
-        if let Some(before) = q.updated_before {
-            if updated_at > before {
-                continue;
-            }
-        }
-
-        bodies.push((id, node.name.clone(), text, text_lower, updated_at));
+        bodies.push((id, name, text, text_lower, updated_at));
     }
 
     let stale = persisted.keys().any(|id| !live.contains(id));
@@ -776,10 +1031,24 @@ pub async fn search_docs<R: Runtime>(
         let mut recent = bodies;
         recent.sort_by_key(|row| std::cmp::Reverse(row.4));
         recent.truncate(24);
+        let mut previews: HashMap<_, _> = summaries_at(
+            paths,
+            recent.iter().map(|row| row.0.clone()).collect(),
+            true,
+        )
+        .await?
+        .into_iter()
+        .map(|s| (s.id, s.text))
+        .collect();
         return Ok(recent
             .into_iter()
-            .map(|(id, title, text, _lower, updated_at)| SearchHit {
-                snippet: text.chars().take(96).collect::<String>(),
+            .map(|(id, title, _, _, updated_at)| SearchHit {
+                snippet: previews
+                    .remove(&id)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(96)
+                    .collect(),
                 id,
                 title,
                 title_match: false,
@@ -788,39 +1057,14 @@ pub async fn search_docs<R: Runtime>(
             .collect());
     }
 
-    /// Subsequence match with a gap penalty: `nvn` matches `novion`.
-    ///
-    /// Only titles go through this — over a whole document almost any short
-    /// sequence of characters would hit, and the result would stop meaning
-    /// anything.
-    fn fuzzy_score(haystack: &str, needle: &str) -> Option<usize> {
-        if needle.is_empty() {
-            return None;
-        }
-        let mut iter = haystack.chars().enumerate();
-        let mut last: Option<usize> = None;
-        let mut gaps = 0usize;
-        for target in needle.chars() {
-            let mut found = false;
-            for (index, candidate) in iter.by_ref() {
-                if candidate == target {
-                    if let Some(previous) = last {
-                        gaps += index.saturating_sub(previous + 1);
-                    }
-                    last = Some(index);
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                return None;
-            }
-        }
-        Some(gaps)
-    }
-
-    let mut hits: Vec<(i64, SearchHit)> = Vec::new();
+    let mut hits = Vec::new();
+    let phrase = q.phrase();
     for (id, title, text, text_lower, updated_at) in bodies {
+        if let Some(skip) = &excluded {
+            if skip.contains(&id) || !text_lower.contains(&query_lower) {
+                continue;
+            }
+        }
         let title_lower = lower(&title);
 
         let mut score = 0i64;
@@ -828,14 +1072,9 @@ pub async fn search_docs<R: Runtime>(
         let mut all_terms = true;
 
         for term in &q.title_terms {
-            if title_lower.contains(term.as_str()) {
+            if let Some(points) = title_score(&title_lower, term) {
                 title_match = true;
-                score += 120;
-            } else if let Some(gaps) = fuzzy_score(&title_lower, term) {
-                // "nvn" still finds "Novion"; the gap count keeps the better
-                // match on top without turning search into anything goes
-                title_match = true;
-                score += (80 - gaps as i64).max(20);
+                score += points;
             } else {
                 all_terms = false;
                 break;
@@ -858,9 +1097,9 @@ pub async fn search_docs<R: Runtime>(
             if !in_title && !in_text {
                 // a title may be abbreviated while typing; body text may not,
                 // otherwise a short subsequence would match almost every note
-                if let Some(gaps) = fuzzy_score(&title_lower, term) {
+                if let Some(points) = title_score(&title_lower, term) {
                     title_match = true;
-                    score += (80 - gaps as i64).max(20);
+                    score += points;
                 } else {
                     all_terms = false;
                     break;
@@ -871,11 +1110,11 @@ pub async fn search_docs<R: Runtime>(
             continue;
         }
 
-        if let Some(phrase) = q.phrase() {
-            if q.terms.len() > 1 && title_lower.contains(&phrase) {
+        if let Some(phrase) = phrase.as_ref() {
+            if q.terms.len() > 1 && title_lower.contains(phrase.as_str()) {
                 score += 260;
             }
-            if text_lower.contains(&phrase) {
+            if text_lower.contains(phrase.as_str()) {
                 score += 80;
             }
         }
@@ -885,31 +1124,91 @@ pub async fn search_docs<R: Runtime>(
         // mild recency tie-breaker (newer first, ~1 point per day)
         score += (updated_at / 86_400_000).min(20_000) as i64;
 
-        hits.push((
-            score,
-            SearchHit {
+        hits.push((score, id, title, text, text_lower, title_match, updated_at));
+    }
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+    Ok(hits
+        .into_iter()
+        .take(40)
+        .map(
+            |(_, id, title, text, lower, title_match, updated_at)| SearchHit {
                 id,
                 title,
-                snippet: if title_match && text.is_empty() {
-                    String::new()
-                } else {
-                    snippet_around(&text, &text_lower, &q.terms)
-                },
+                snippet: snippet_around(&text, &lower, &q.terms),
                 title_match,
                 updated_at,
             },
-        ));
-    }
-
-    hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
-    hits.truncate(40);
-    Ok(hits.into_iter().map(|(_, hit)| hit).collect())
+        )
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn long_tail_is_searchable_on_repeat_and_mentions_are_literal() {
+        use crate::models::{Node, Workspace};
+        let paths = Paths::new(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target")
+                .join(uuid::Uuid::new_v4().to_string()),
+        );
+        paths.ensure_dirs().await.unwrap();
+        let mut ws = Workspace::default();
+        for id in ["d_one", "d_two"] {
+            ws.nodes.push(Node::new(
+                id.into(),
+                NodeKind::Doc,
+                "项目计划".into(),
+                None,
+                0,
+            ));
+            let doc = DocFile {
+                id: id.into(),
+                title: "项目计划".into(),
+                created_at: 1,
+                updated_at: 1,
+                schema_version: 1,
+                content: json!({"type":"doc","content":[{"type":"text","text":format!("{} title:尾部","文".repeat(INDEX_DOC_CHARS))}]}),
+            };
+            crate::atomic::write_json_atomic(&paths.doc_file(id).unwrap(), &doc)
+                .await
+                .unwrap();
+        }
+        workspace::save(&paths, &mut ws).await.unwrap();
+        for _ in 0..2 {
+            let hits = search(&paths, None, "尾部".into(), None, None, None)
+                .await
+                .unwrap();
+            assert_eq!(hits.len(), 2);
+            assert!(hits[0].snippet.contains("尾部"));
+        }
+        let hits = search(
+            &paths,
+            None,
+            "title:尾部".into(),
+            None,
+            None,
+            Some(HashSet::from(["d_one".into()])),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "d_two");
+        let titles = search(&paths, None, "xmjh".into(), None, Some(true), None)
+            .await
+            .unwrap();
+        assert_eq!(titles.len(), 2);
+        assert!(titles.iter().all(|h| h.snippet.is_empty() && h.title_match));
+        let rows = summaries_at(&paths, vec!["d_one".into(), "d_missing".into()], true)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text.chars().count(), 180);
+        tokio::fs::remove_dir_all(&paths.root).await.unwrap();
+    }
 
     fn entry(cache: &TextCache, id: &str, text: &str) -> Option<(Arc<str>, Arc<str>)> {
         cache.get(id, 1, text.len() as u64)

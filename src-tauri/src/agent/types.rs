@@ -177,6 +177,8 @@ pub struct ModelTurn {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
     pub id: String,
     pub role: String,
     pub text: String,
@@ -191,7 +193,17 @@ pub struct ChatThread {
 
 impl ChatThread {
     pub fn push(&mut self, role: &str, text: String) -> ChatMessage {
+        self.push_with_sources(role, text, vec![])
+    }
+
+    pub fn push_with_sources(
+        &mut self,
+        role: &str,
+        text: String,
+        sources: Vec<String>,
+    ) -> ChatMessage {
         let message = ChatMessage {
+            sources,
             id: format!("m_{}", uuid::Uuid::new_v4().simple()),
             role: role.to_string(),
             text,
@@ -239,6 +251,19 @@ pub struct AgentEventEnvelope {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sources_survive_reopening_old_threads() {
+        let mut thread: super::ChatThread = serde_json::from_str(
+            r#"{"messages":[{"id":"m","role":"user","text":"?","createdAt":1}]}"#,
+        )
+        .unwrap();
+        assert!(thread.messages[0].sources.is_empty());
+        thread.push_with_sources("assistant", "answer".into(), vec!["d_1".into()]);
+        let stored = serde_json::to_string(&thread).unwrap();
+        let restored: super::ChatThread = serde_json::from_str(&stored).unwrap();
+        assert_eq!(restored.messages[1].sources, ["d_1"]);
+    }
+
     use super::*;
 
     #[test]

@@ -69,6 +69,7 @@ reqwest = { version = "0.12", default-features = false, features = [
     "rustls-tls-manual-roots",
 ] }
 futures-util = "0.3"
+pinyin = { version = "0.10", default-features = false, features = ["plain"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

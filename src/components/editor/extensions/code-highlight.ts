@@ -60,10 +60,10 @@ function tokensFor(language: string | null, text: string): Token[] {
   return tokens;
 }
 
-function buildDecorations(doc: ProseMirrorNode): DecorationSet {
+function tokensIn(doc: ProseMirrorNode, from = 0, to = doc.content.size): Decoration[] {
   const decorations: Decoration[] = [];
 
-  doc.descendants((node, pos) => {
+  doc.nodesBetween(from, to, (node, pos) => {
     if (node.type.name !== "codeBlock") return true;
     const text = node.textContent;
     if (!text || text.length > MAX_HIGHLIGHT_CHARS) return false;
@@ -80,30 +80,38 @@ function buildDecorations(doc: ProseMirrorNode): DecorationSet {
     return false;
   });
 
-  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+  return decorations;
 }
+
+// Include entire enclosing blocks so old tokens at either edge are discarded.
+function bounds(doc: ProseMirrorNode, start: number, end: number) {
+  const a = doc.resolve(start);
+  const b = doc.resolve(end);
+  return [a.depth ? a.before(1) : start, b.depth ? b.after(1) : end] as const;
+}
+
+export const highlightPlugin = new Plugin<DecorationSet>({
+  key: new PluginKey("codeHighlight"),
+  state: {
+    init: (_, state) => DecorationSet.create(state.doc, tokensIn(state.doc)),
+    apply(tr, previous) {
+      if (!tr.docChanged) return previous;
+      // Multi-step transforms and attribute-only changes can have empty
+      // or disjoint maps. Rebuild in those uncommon cases.
+      const ranges: number[][] = [];
+      if (tr.steps.length === 1) tr.mapping.maps[0].forEach((...range) => ranges.push(range));
+      if (ranges.length !== 1) return DecorationSet.create(tr.doc, tokensIn(tr.doc));
+      const [a, b, c, d] = ranges[0];
+      const [from, to] = bounds(tr.before, a, b);
+      const [nextFrom, nextTo] = bounds(tr.doc, c, d);
+      const mapped = previous.remove(previous.find(from, to)).map(tr.mapping, tr.doc);
+      return mapped.add(tr.doc, tokensIn(tr.doc, nextFrom, nextTo));
+    },
+  },
+  props: { decorations(state) { return this.getState(state); } },
+});
 
 export const CodeHighlight = Extension.create({
   name: "codeHighlight",
-
-  addProseMirrorPlugins() {
-    // decorations are rebuild only when the document itself changed: a caret
-    // move or a selection update re-runs `props.decorations` too
-    let lastDoc: ProseMirrorNode | null = null;
-    let lastSet: DecorationSet = DecorationSet.empty;
-
-    return [
-      new Plugin({
-        key: new PluginKey("codeHighlight"),
-        props: {
-          decorations(state) {
-            if (state.doc === lastDoc) return lastSet;
-            lastDoc = state.doc;
-            lastSet = buildDecorations(state.doc);
-            return lastSet;
-          },
-        },
-      }),
-    ];
-  },
+  addProseMirrorPlugins: () => [highlightPlugin],
 });

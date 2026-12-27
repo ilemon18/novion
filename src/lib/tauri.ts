@@ -100,6 +100,7 @@ export interface AgentDiscoveredProvider {
 }
 
 export interface AgentChatMessage {
+  sources?: string[];
   id: string;
   role: "user" | "assistant" | string;
   text: string;
@@ -559,6 +560,9 @@ export const api = {
     workspaceInvoke<DocFile>("restore_doc_backup", { id }),
   duplicateDoc: (sourceId: string, title: string, content: unknown) =>
     workspaceInvoke<CreatedDoc>("duplicate_doc", { sourceId, title, content }),
+  unlinkedMentions: (id: string) => workspaceInvoke<SearchHit[]>("unlinked_mentions", { id }),
+  docSummaries: (ids: string[], preview: boolean) =>
+    workspaceInvoke<{ id: string; updatedAt: number; text: string }[]>("doc_summaries", { ids, preview }),
   docStamp: (id: string) => workspaceInvoke<DocStamp>("doc_stamp", { id }),
   workspaceStamp: () => workspaceInvoke<number>("workspace_stamp"),
   backlinks: (id: string) => workspaceInvoke<Backlink[]>("backlinks_doc", { id }),

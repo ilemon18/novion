@@ -198,3 +198,15 @@ export function neighborId(ids: readonly string[], id: string): string | null {
   if (index < 0) return null;
   return ids[index + 1] ?? ids[index - 1] ?? null;
 }
+
+export type SplitPair = readonly [string, string];
+
+export function splitTabs(active: string | null, open: string[], recent: string[]): SplitPair | null {
+  if (!active || !open.includes(active)) return null;
+  const other = recent.find(id => id !== active && open.includes(id)) ?? open.find(id => id !== active);
+  return other ? [active, other] : null;
+}
+
+export function currentSplit(pair: SplitPair | null, active: string | null, open: string[]) {
+  return active && pair?.includes(active) && pair.every(id => open.includes(id)) ? pair : null;
+}
