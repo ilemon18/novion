@@ -1,3 +1,4 @@
+import type { SelectionRequest } from "@/lib/agent-selection";
 import { create } from "zustand";
 import {
   api,
@@ -19,6 +20,9 @@ export interface AgentUiMessage extends AgentChatMessage {
 }
 
 interface AgentStore {
+  selectionDraft: SelectionRequest | null;
+  selectionRun: SelectionRequest | null;
+  selectionReply: { request: SelectionRequest; messageId: string } | null;
   view: AgentStateView | null;
   messages: AgentUiMessage[];
   runId: string | null;
@@ -31,7 +35,7 @@ interface AgentStore {
   buffered: AgentEventEnvelope[];
   loadView: () => Promise<void>;
   loadChat: () => Promise<void>;
-  send: (text: string, activeDocId: string | null) => Promise<boolean>;
+  send: (text: string, activeDocId: string | null, selection?: SelectionRequest) => Promise<boolean>;
   stop: () => Promise<void>;
   resolveTool: (callId: string, approve: boolean) => Promise<void>;
   clear: () => Promise<void>;
@@ -88,6 +92,8 @@ function applyEvent(state: AgentStore, envelope: AgentEventEnvelope): Partial<Ag
       );
       return {
         runId: null,
+        selectionReply: state.selectionRun ? { request: state.selectionRun, messageId: event.message.id } : state.selectionReply,
+        selectionRun: null,
         lastRunId: envelope.runId,
         sending: false,
         cancelPending: false,
@@ -112,6 +118,7 @@ function applyEvent(state: AgentStore, envelope: AgentEventEnvelope): Partial<Ag
       );
       return {
         runId: null,
+        selectionRun: null,
         lastRunId: envelope.runId,
         sending: false,
         cancelPending: false,
@@ -145,6 +152,7 @@ function refreshWorkspace(docIds: string[]) {
 let listenerInstalled = false;
 
 export const useAgent = create<AgentStore>((set, get) => ({
+  selectionDraft: null, selectionRun: null, selectionReply: null,
   view: null,
   messages: [],
   runId: null,
@@ -178,7 +186,7 @@ export const useAgent = create<AgentStore>((set, get) => ({
       if (active) void api.agentStop(active).catch(() => undefined);
     }
     const epoch = get().chatEpoch;
-    set({ loading: true, error: null, messages: [] });
+    set({ loading: true, error: null, messages: [], selectionDraft: null, selectionRun: null, selectionReply: null });
     try {
       const chat = await api.agentGetChat();
       if (epoch !== get().chatEpoch) return;
@@ -189,13 +197,17 @@ export const useAgent = create<AgentStore>((set, get) => ({
     }
   },
 
-  send: async (text, activeDocId) => {
+  send: async (text, activeDocId, selection) => {
     const prompt = text.trim();
     if (!prompt || get().sending || get().runId) return false;
     const epoch = get().chatEpoch;
     set({ sending: true, cancelPending: false, error: null });
     try {
       await saveQueue.flushAll();
+      if (get().chatEpoch !== epoch || (selection && selection.root !== useWorkspace.getState().rootPath)) {
+        if (get().chatEpoch === epoch) set({ sending: false });
+        return false;
+      }
       const result = await api.agentSend(prompt, activeDocId);
       if (get().chatEpoch !== epoch) {
         void api.agentStop(result.runId).catch(() => undefined);
@@ -205,6 +217,8 @@ export const useAgent = create<AgentStore>((set, get) => ({
       set((state) => {
         const ids = new Set(state.messages.map((message) => message.id));
         return {
+          selectionRun: selection ?? null,
+          selectionDraft: state.selectionDraft === selection ? null : state.selectionDraft,
           runId: result.runId,
           messages: ids.has(user.id) ? state.messages : [...state.messages, user],
           buffered: state.buffered,
@@ -253,7 +267,7 @@ export const useAgent = create<AgentStore>((set, get) => ({
     if (get().runId) await get().stop();
     try {
       await api.agentClearChat();
-      set({ messages: [], error: null });
+      set({ messages: [], error: null, selectionRun: null, selectionReply: null, selectionDraft: null });
     } catch (error) {
       set({ error: errorMessage(error) });
     }

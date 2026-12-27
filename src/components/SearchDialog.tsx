@@ -1,3 +1,7 @@
+import { useTabs } from "@/store/tabs";
+import { formatShortcut } from "@/lib/platform";
+import { bodyTerm } from "@/lib/search-preview";
+import { docText } from "@/lib/doc-text";
 import { moveSelection } from "@/lib/list-navigation";
 import { isImeKey } from "@/lib/use-ime-safe-input";
 import {
@@ -98,6 +102,7 @@ function FilterChip({
 export function SearchDialog() {
   useT();
   const open = useUi((s) => s.searchOpen);
+  const tabs = useUi(s => s.features.tabs);
   const setOpen = useUi((s) => s.setSearchOpen);
   const reveal = useWorkspace((s) => s.reveal);
   const [error, setError] = useState("");
@@ -179,9 +184,7 @@ export function SearchDialog() {
   const openHit = useCallback(
     (hit: SearchHit | undefined) => {
       if (!hit) return;
-      // the first free-text word becomes the in-document find query, so the
-      // reader lands on the actual line instead of only on the right file
-      const term = textTerms(query)[0] ?? "";
+      const term = bodyTerm(query, hit.snippet);
       setFindSeed(titleOnly ? null : term || null);
       reveal(hit.id);
       setOpen(false);
@@ -204,7 +207,11 @@ export function SearchDialog() {
       setActive(i => moveSelection(i, -1, results.length));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      openHit(results[active]?.hit);
+      if (tabs && (e.metaKey || e.ctrlKey) && results[active]) {
+        e.stopPropagation();
+        useTabs.getState().open(results[active].hit.id);
+        useUi.getState().notify(t("Opened in background tab"));
+      } else openHit(results[active]?.hit);
     }
   };
 
@@ -220,7 +227,7 @@ export function SearchDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent align="top" className="w-[min(680px,calc(100vw-32px))] overflow-hidden p-0">
+      <DialogContent align="top" className="w-[min(960px,calc(100vw-32px))] overflow-hidden p-0">
         <DialogTitle className="sr-only">{t("Search notes")}</DialogTitle>
 
         <div className="flex items-center gap-2 border-b border-border/70 px-3.5">
@@ -261,10 +268,11 @@ export function SearchDialog() {
               setQuery(""); setWeek(false); setFolderId(""); setTitleOnly(false); inputRef.current?.focus();
             }}>{t("Clear")}</button>
           )}
-          <span className="ml-auto text-xs text-muted-foreground" aria-live="polite">{results.length || ""}</span>
+          <span className="ml-auto text-xs text-muted-foreground" aria-live="polite">{results.length || ""}{(results.length === 40 || (!query.trim() && results.length === 24)) && "+"}</span>
         </div>
 
-        <div ref={listRef} className="scroller scroll-pane max-h-[58vh] overflow-y-auto p-1.5">
+        <div className="flex min-h-0 h-[54vh]">
+        <div ref={listRef} className="scroller scroll-pane min-w-0 flex-1 overflow-y-auto p-1.5">
           {error && !pending && <div role="alert" className="p-4 text-center text-sm text-destructive">
             {error} <button className="underline" onClick={() => retry(attempt + 1)}>{t("Retry")}</button>
           </div>}
@@ -284,6 +292,7 @@ export function SearchDialog() {
             <button
               key={hit.id}
               data-index={index}
+              onFocus={() => setActive(index)}
               onMouseMove={() => setActive(index)}
               onClick={() => openHit(hit)}
               className={cn(
@@ -328,8 +337,11 @@ export function SearchDialog() {
           ))}
         </div>
 
+        {results[active] && <SearchPreview key={root + results[active].hit.id}
+          hit={results[active].hit} query={query} />}
+        </div>
         <div className="hidden border-t border-border/70 px-3.5 py-1.5 text-[10.5px] text-muted-foreground/70 sm:block">
-          <span className="float-right">↑↓ {t("Select")}　↵ {t("Open")}</span>
+          <span className="float-right">↑↓ {t("Select")}　↵ {t("Open")}{tabs && "　" + formatShortcut("⌘↵") + " " + t("Background tab")}</span>
           {t("Try")} <code className="font-mono">path:folder</code>,{" "}
           <code className="font-mono">title:heading</code>,{" "}
           <code className="font-mono">updated:&gt;7d</code>
@@ -337,4 +349,34 @@ export function SearchDialog() {
       </DialogContent>
     </Dialog>
   );
+}
+
+function SearchPreview({ hit, query }: { hit: SearchHit; query: string }) {
+  const t = useT();
+  const [content, setContent] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      void api.readDoc(hit.id).then(doc => {
+        if (live) setContent(docText(doc.content));
+      }).catch(err => { if (live) setError(errorMessage(err)); });
+    }, 90);
+    return () => { live = false; clearTimeout(timer); };
+  }, [hit.id]);
+  const term = bodyTerm(query, hit.snippet);
+  const index = term ? Math.max(0, content?.toLowerCase().indexOf(term.toLowerCase()) ?? 0) : 0;
+  useEffect(() => {
+    ref.current?.querySelector("mark")?.scrollIntoView({ block: "center" });
+  }, [content, term]);
+  return <aside className="scroller hidden w-1/2 overflow-auto border-l bg-muted/25 p-5 sm:block" tabIndex={0}>
+    <h2 className="mb-4 break-words text-lg font-semibold">{hit.title || t("Untitled")}</h2>
+    <div ref={ref} className="selectable whitespace-pre-wrap break-words text-sm leading-7">
+      {error || (content === null ? hit.snippet || t("Loading…") :
+        <Highlight text={content.slice(Math.max(0, index - 2000), index + 10000) || t("(Empty document)")} query={term} />)}
+    </div>
+    {content && (index > 2000 || content.length > index + 10000) &&
+      <p className="mt-4 text-xs text-muted-foreground">{t("Partial preview")}</p>}
+  </aside>;
 }

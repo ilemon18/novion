@@ -1,3 +1,4 @@
+import { duplicateNote } from "./note-actions";
 import { journal } from "./draft-journal";
 import { canGo, canReopen, go, reopen } from "@/store/navigation";
 import {
@@ -307,21 +308,7 @@ export const COMMANDS: Command[] = [
     available: hasDoc,
     run: () => {
       const id = selectedDocId();
-      if (!id) return;
-      void (async () => {
-        try {
-          const state = useWorkspace.getState();
-          const node = state.nodes[id];
-          const doc = await api.readDoc(id);
-          const name = t("{name} copy", { name: node?.name || t("Untitled") });
-          const res = await api.duplicateDoc(id, name, doc.content);
-          state.apply(res.workspace);
-          state.select(res.docId);
-          ui().notify(t("Created “{name}”", { name }), { tone: "success" });
-        } catch (err) {
-          ui().notify(errorMessage(err), { tone: "error", timeout: 7000 });
-        }
-      })();
+      if (id) void duplicateNote(id);
     },
   },
   {

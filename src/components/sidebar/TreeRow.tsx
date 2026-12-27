@@ -190,12 +190,8 @@ function TreeRowImpl(props: TreeRowProps) {
       onDragEnd={onDragEnd}
       onClick={() => {
         onActivate(node.id);
-        if (isFolder) {
-          onToggle(node.id);
-          const state = useWorkspace.getState();
-          if (!state.selectedId || state.nodes[state.selectedId]?.kind === "folder") onSelect(node.id);
-        }
-        else onSelect(node.id);
+        if (isFolder && !expanded) onToggle(node.id);
+        onSelect(node.id);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();

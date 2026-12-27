@@ -1,3 +1,8 @@
+import { Sparkles } from "lucide-react";
+import { useAgent } from "@/store/agent";
+import { useUi } from "@/store/ui";
+import { captureSelection } from "@/lib/agent-selection";
+import { isRemoteSession } from "@/lib/tauri";
 import { memo, useEffect, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import {
@@ -21,7 +26,7 @@ import { useBarSignature } from "./signature";
 import { TableActions } from "./table";
 
 /** Only one dropdown is drawn at a time; opening one closes the others. */
-type PanelId = "block" | "more" | "table" | "text" | "mark";
+type PanelId = "ai" | "block" | "more" | "table" | "text" | "mark";
 
 interface ContentProps {
   editor: Editor;
@@ -54,6 +59,7 @@ export const BubbleContent = memo(function BubbleContent({ editor }: ContentProp
     onClose: () => setPanel(null),
   });
 
+  const ai = useUi(s => s.features.agent && !s.focusMode);
   const inTable = editor.isActive("table");
 
   return (
@@ -114,6 +120,22 @@ export const BubbleContent = memo(function BubbleContent({ editor }: ContentProp
 
       <LinkControls editor={editor} />
 
+      {ai && !isRemoteSession() && <div className="relative">
+        <ToolButton title={t("Ask about selection")} active={panel === "ai"} onClick={forPanel("ai").onToggle}>
+          <Sparkles className="size-4 text-brand" />
+        </ToolButton>
+        {panel === "ai" && <Panel align="end">
+          {[t("Polish text"), t("Shorten text"), t("Expand text"), t("Translate text"), t("Extract tasks"), t("Explain text"), t("Custom instruction")].map(label =>
+            <PanelItem key={label} onClick={() => {
+              const selectionDraft = captureSelection(editor, label === t("Custom instruction") ? "" : label);
+              setPanel(null);
+              if (!selectionDraft) return;
+              useAgent.setState({ selectionDraft });
+              useUi.getState().setAgentOpen(true);
+              editor.commands.blur();
+            }}>{label}</PanelItem>)}
+        </Panel>}
+      </div>}
       <MoreMenu {...forPanel("more")} />
 
       {inTable && <TableActions {...forPanel("table")} />}

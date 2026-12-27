@@ -1,3 +1,5 @@
+import { ChangePreview } from "./ChangePreview";
+import { applySelection } from "@/lib/agent-selection";
 import { isImeKey } from "@/lib/use-ime-safe-input";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -99,9 +101,7 @@ function ToolCard({
       )}
       {pending && (
         <>
-          <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-background/70 p-1.5 font-mono text-[10.5px] text-muted-foreground">
-            {args}
-          </pre>
+          <ChangePreview tool={tool} />
           <div className="mt-2 flex justify-end gap-1.5">
             <Button size="sm" variant="ghost" onClick={() => void resolve(tool.callId, false)}>
               {t("Reject")}
@@ -122,6 +122,13 @@ function ToolCard({
 }
 
 function MessageRow({ message, runId }: { message: AgentUiMessage; runId: string | null }) {
+  const t = useT();
+  const reply = useAgent(s => s.selectionReply?.messageId === message.id ? s.selectionReply : null);
+  const apply = (below: boolean) => {
+    if (!reply) return;
+    if (applySelection(reply.request, message.text, below)) useAgent.setState({ selectionReply: null });
+    else useUi.getState().notify(t("Original selection unavailable. Select the text again."), { tone: "error" });
+  };
   const user = message.role === "user";
   return (
     <div className={cn("flex", user ? "justify-end" : "justify-start")}>
@@ -142,6 +149,13 @@ function MessageRow({ message, runId }: { message: AgentUiMessage; runId: string
             ? <div className="whitespace-pre-wrap text-[13px] [overflow-wrap:anywhere]">{message.text}</div>
             : <MessageText text={message.text} />
         ) : message.streaming && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+        {reply && message.text && <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => apply(false)}>{t("Replace selection")}</Button>
+          <Button size="sm" variant="outline" onClick={() => apply(true)}>{t("Insert below")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard.writeText(message.text)
+            .then(() => useUi.getState().notify(t("Copied")))
+            .catch(err => useUi.getState().notify(errorMessage(err), { tone: "error" }))}>{t("Copy text")}</Button>
+        </div>}
         {message.tools?.map((tool) => (
           <ToolCard key={tool.callId} tool={tool} runId={runId} />
         ))}
@@ -224,6 +238,14 @@ export function AgentSidebar() {
   const noteName = useWorkspace(s => selectedDocId ? s.nodes[selectedDocId]?.name : null);
   const rootPath = useWorkspace((s) => s.rootPath);
   const [text, setText] = useState("");
+  const selection = useAgent(s => s.selectionDraft?.root === rootPath ? s.selectionDraft : null);
+  const [instruction, setInstruction] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    setInstruction(selection?.instruction ?? "");
+    if (selection) input.current?.focus();
+  }, [selection]);
+  const draft = selection ? instruction : text;
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -251,8 +273,12 @@ export function AgentSidebar() {
   }, [view]);
 
   const submit = () => {
-    const value = text.trim();
+    const value = draft.trim();
     if (!value || !selectedValue || sending || runId) return;
+    if (selection) {
+      void send([value, t("Return only plain text. Do not use tools or edit notes."), selection.text].join("\n\n"), null, selection);
+      return;
+    }
     setText("");
     void send(value, selectedDocId).then((accepted) => {
       if (!accepted) setText((current) => current || value);
@@ -408,7 +434,10 @@ export function AgentSidebar() {
           )}
 
           <div className="shrink-0 p-3">
-            {selectedDocId && (
+            {selection ? <div className="mb-2 flex items-start gap-2 rounded-lg bg-brand-soft p-2 text-xs">
+              <span className="line-clamp-3 flex-1 break-all">{selection.text}</span>
+              <button aria-label={t("Cancel")} onClick={() => useAgent.setState({ selectionDraft: null })}><X className="size-4" /></button>
+            </div> : selectedDocId && (
               <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
                 <span className="shrink-0">{t("Current note")}</span>
                 <span className="truncate font-medium text-foreground">{noteName || t("Untitled")}</span>
@@ -416,8 +445,9 @@ export function AgentSidebar() {
             )}
             <div className="rounded-2xl border border-border bg-background p-2.5 shadow-sm focus-within:border-brand/60 focus-within:ring-2 focus-within:ring-brand/10">
               <textarea
-                value={text}
-                onChange={(event) => setText(event.target.value)}
+                ref={input}
+                value={draft}
+                onChange={(event) => (selection ? setInstruction : setText)(event.target.value)}
                 onKeyDown={(event) => {
                   if (isImeKey(event.nativeEvent)) return;
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -446,7 +476,7 @@ export function AgentSidebar() {
                   <Button
                     size="iconSm"
                     variant="default"
-                    disabled={!text.trim() || !selectedValue}
+                    disabled={!draft.trim() || !selectedValue}
                     onClick={submit}
                     aria-label={t("Send message")}
                   >

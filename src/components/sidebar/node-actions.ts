@@ -1,5 +1,6 @@
+import { copyNoteLink, duplicateNote, requestMove } from "@/lib/note-actions";
 import {
-  CheckCircle2,
+  CheckCircle2, Copy, Link2, FolderInput,
   FolderPlus,
   Pencil,
   Pin,
@@ -57,7 +58,12 @@ export function buildNodeActions(node: TreeNode, options: NodeActionOptions): No
     },
   ];
 
+  actions.push({ label: t("Move to…"), icon: FolderInput, run: () => defer(() => requestMove(node.id)) });
   if (!isFolder) {
+    actions.push(
+      { label: t("Duplicate"), icon: Copy, run: () => defer(() => void duplicateNote(node.id)) },
+      { label: t("Copy note link"), icon: Link2, run: () => defer(() => void copyNoteLink(node.id)) },
+    );
     actions.push({
       label: t("Archive"),
       icon: CheckCircle2,

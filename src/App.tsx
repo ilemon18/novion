@@ -1,3 +1,4 @@
+import { MoveDialog } from "@/components/sidebar/MoveDialog";
 import { RecoveryDialog } from "@/components/RecoveryDialog";
 import { HistoryButtons } from "@/components/HistoryButtons";
 import { isImeKey } from "@/lib/use-ime-safe-input";
@@ -389,6 +390,7 @@ export default function App() {
         <ConfirmDialog />
         {ready && rootPath && !fatal && <RecoveryDialog key={rootPath} root={rootPath} />}
         {unsaved && <UnsavedDialog onClose={() => setUnsaved(false)} />}
+        <MoveDialog />
         <SearchDialog />
         <QuickSwitcher />
         {commandOpen && (
