@@ -61,7 +61,7 @@ export function Sidebar() {
       className="rail-enter relative flex h-full max-w-[34vw] shrink-0 flex-col bg-sidebar"
       style={{ width }}
     >
-      <div className="flex h-9 shrink-0 items-center justify-end px-2" data-tauri-drag-region><HistoryButtons /></div>
+      <div className="flex h-[var(--titlebar-height)] shrink-0 items-center justify-end px-2 pt-[var(--titlebar-inset)]" data-tauri-drag-region><HistoryButtons /></div>
 
       <div className="flex items-center gap-1 px-3 pb-3 pt-1">
         <img

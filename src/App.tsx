@@ -307,18 +307,24 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
-      <div className="flex h-full w-full overflow-hidden bg-sidebar">
+      <div className={cn(
+        "flex h-full w-full overflow-hidden bg-sidebar",
+        tabsEnabled
+          ? "[--titlebar-height:2.25rem] [--titlebar-inset:0.25rem]"
+          : "[--titlebar-height:42px] [--titlebar-inset:0px]",
+      )}>
         {sidebarOpen && !fatal && !focusMode && <Sidebar />}
         <main
           className={cn(
             "relative flex min-w-0 flex-1 flex-col",
             focusMode || fatal ? "bg-background" : !tabsEnabled && "workspace-page",
             showAgentButton && "[--agent-space:36px]",
+            "[--titlebar-center:calc((var(--titlebar-height)+var(--titlebar-inset))/2)]",
           )}
         >
           {showAgentButton && <AgentButton />}
           {remoteConnected && !selectedDocId && (
-            <div className="absolute right-[calc(0.75rem+var(--agent-space,0px))] top-[7px] z-30" data-no-window-drag>
+            <div className="absolute right-[calc(0.75rem+var(--agent-space,0px))] top-[var(--titlebar-center)] -translate-y-1/2 z-30" data-no-window-drag>
               <RemoteBadge />
             </div>
           )}
@@ -330,7 +336,7 @@ export default function App() {
               close/zoom controls (invisible, and clicking it closed the window). */}
           {!sidebarOpen && !focusMode && (
             <div
-              className={cn("absolute top-[7px] z-40 flex items-center", isWindows ? "left-2" : "left-[84px]")}
+              className={cn("absolute top-[var(--titlebar-center)] -translate-y-1/2 z-40 flex items-center", isWindows ? "left-2" : "left-[84px]")}
               data-no-window-drag
             >
               <Tooltip>

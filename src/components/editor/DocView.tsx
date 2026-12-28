@@ -1056,7 +1056,7 @@ export default function DocView({ docId, active = true, visible = active }: { do
               </div>
 
               {active && nodeName.trim() && !trashed && !focusMode && (
-                <Mentions key={nodeName + revision} id={docId} />
+                <Mentions key={JSON.stringify([docKey, nodeName, revision])} id={docId} />
               )}
               {backlinks.length > 0 && (
                 <section className="mt-10 border-t border-border/70 pt-3">
@@ -1139,27 +1139,26 @@ export default function DocView({ docId, active = true, visible = active }: { do
 function Mentions({ id }: { id: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [hits, setHits] = useState<SearchHit[]>();
+  const [hits, setHits] = useState<SearchHit[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
-    if (!open) return;
     let live = true;
-    setError("");
-    setHits(undefined);
     void api.unlinkedMentions(id).then(rows => {
       if (live) setHits(rows);
     }).catch(err => { if (live) setError(errorMessage(err)); });
     return () => { live = false; };
-  }, [id, open]);
+  }, [id]);
+  if (!hits.length && !error) return null;
   return <section className="mt-8 text-xs text-muted-foreground">
-    <button className="hover:text-brand" aria-expanded={open} onClick={() => setOpen(!open)}>
-      {open ? "▾ " : "▸ "}{t("Unlinked mentions")}
+    <button className="flex items-center gap-1 hover:text-brand" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <ChevronRight aria-hidden="true" className={cn("size-3.5", open && "rotate-90")} />
+      {t("Unlinked mentions")}
     </button>
-    {open && (error || (hits ? hits.length ? hits.map(hit =>
+    {open && (error || hits.map(hit =>
       <button key={hit.id} className="mt-1 block w-full rounded p-2 text-left hover:bg-accent"
         onClick={() => useWorkspace.getState().reveal(hit.id)}>
         <strong className="block text-foreground">{hit.title || t("Untitled")}</strong>
         {hit.snippet}
-      </button>) : <p>{t("No matches")}</p> : "…"))}
+      </button>))}
   </section>;
 }

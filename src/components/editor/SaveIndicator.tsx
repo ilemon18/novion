@@ -54,11 +54,11 @@ export function SaveIndicator({ saveKey, onCopy }: { saveKey: string; onCopy: ()
   return (
     <>
       <button data-no-window-drag title={label} onClick={() => setOpen(true)}
-        className="pointer-events-auto flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-brand">
+        className="pointer-events-auto flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-brand">
         <span className={problem ? "size-2 rounded-full bg-destructive" : "size-1.5 rounded-full bg-muted-foreground/60"} />
         <span className={problem ? "text-destructive" : visible
           ? "max-w-36 overflow-hidden whitespace-nowrap opacity-100"
-          : "max-w-0 overflow-hidden whitespace-nowrap opacity-0 motion-safe:transition-all motion-safe:duration-300"}>{label}</span>
+          : "max-w-0 overflow-hidden whitespace-nowrap opacity-0 motion-safe:transition-all motion-safe:duration-300"}><span className="pl-1.5">{label}</span></span>
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

@@ -157,6 +157,11 @@ jobs:
         if: runner.os == 'Windows'
         run: pnpm test
 
+      - name: Test Windows update helper
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/test-windows-update.ps1
+
       # Secrets are not usable in `if:` expressions, so probe them here and let
       # later steps branch on this step's outputs.
       - name: Detect signing secrets

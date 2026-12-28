@@ -221,23 +221,13 @@ async function reportStartup(): Promise<UpdateReport | null> {
     notify(t("Updated to {version}", { version: report.current }), { timeout: 6000 });
     return report;
   }
-  useUpdate.setState({
-    // not "ready": the downloaded file is gone with the old process, so the
-    // only useful next step is downloading it again
-    status: "error",
-    info: null,
-    error: t("The update to {version} did not take effect: still on {current}.", {
-      version: report.attempted,
-      current: report.current,
-    }),
+  const summary = t("The update to {version} did not take effect: still on {current}.", {
+    version: report.attempted,
+    current: report.current,
   });
-  notify(
-    t("The update to {version} did not take effect: still on {current}.", {
-      version: report.attempted,
-      current: report.current,
-    }),
-    { tone: "error", timeout: 0 },
-  );
+  const error = report.diagnostic ? `${summary} ${report.diagnostic}` : summary;
+  useUpdate.setState({ status: "error", info: null, error });
+  notify(error, { tone: "error", timeout: 0 });
   return report;
 }
 

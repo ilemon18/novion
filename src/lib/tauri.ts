@@ -430,6 +430,7 @@ export interface UpdateReport {
   current: string;
   /** false when the swap did not take: this launch is still the old build */
   ok: boolean;
+  diagnostic: string | null;
   installedTo: string;
   previous: string;
 }

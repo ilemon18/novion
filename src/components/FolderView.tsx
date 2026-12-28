@@ -76,7 +76,7 @@ export function FolderView({ folder }: { folder: TreeNode }) {
       <div className="flex flex-wrap items-center gap-3">
         <Folder className="size-7 text-brand" />
         <h1 className="min-w-0 flex-1 break-words text-2xl font-semibold">{folder.name}</h1>
-        <button title={t("New folder")} aria-label={t("New folder")} className="rounded-md p-2 hover:bg-accent"
+        <button title={t("New folder")} aria-label={t("New folder")} className="grid size-8 shrink-0 place-items-center rounded-md hover:bg-accent"
           onClick={() => void useWorkspace.getState().createFolder(folder.id)}><FolderPlus className="size-4" /></button>
         <button className="flex items-center gap-1 rounded-lg bg-brand-soft px-3 py-2 text-sm hover:bg-brand/15"
           onClick={() => void useWorkspace.getState().createDoc(folder.id)}><Plus className="size-4" />{t("New document")}</button>
@@ -87,7 +87,7 @@ export function FolderView({ folder }: { folder: TreeNode }) {
         <select className="bg-background" value={sort} aria-label={t("Sort by")} onChange={e => setSort(e.target.value)}>
           <option value="tree">{t("Sidebar order")}</option><option value="name">{t("Name")}</option><option value="date">{t("Recently edited")}</option>
         </select>
-        <button className="rounded p-2 hover:bg-accent" aria-label={t("Card view")} aria-pressed={grid}
+        <button className="grid size-8 shrink-0 place-items-center rounded hover:bg-accent" aria-label={t("Card view")} aria-pressed={grid}
           onClick={() => { localStorage.setItem("novion:folder-grid", grid ? "0" : "1"); setGrid(!grid); }}>
           {grid ? <List className="size-4" /> : <LayoutGrid className="size-4" />}
         </button>

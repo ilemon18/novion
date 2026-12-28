@@ -150,6 +150,7 @@ pub struct UpdateReport {
     pub current: String,
     /// false when the swap did not take: this launch is still the old build
     pub ok: bool,
+    pub diagnostic: Option<String>,
     pub installed_to: String,
     pub previous: String,
 }
@@ -480,10 +481,8 @@ fn versions_equal(left: &str, right: &str) -> bool {
 
 /// Fills the `@@NAME@@` placeholders of a helper script.
 ///
-/// The scripts are shell/PowerShell source with braces, quotes and `$` all over
-/// them, so they are kept as plain templates and substituted here instead of
-/// being pushed through `format!`, where every `{` would need escaping.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// Keep the macOS shell script as a plain template so its braces stay literal.
+#[cfg(target_os = "macos")]
 fn fill(template: &str, values: &[(&str, String)]) -> String {
     let mut out = template.to_string();
     for (key, value) in values {
@@ -946,7 +945,17 @@ pub async fn update_startup_report<R: Runtime>(
     let current = app.package_info().version.to_string();
     let ok = versions_equal(&pending.attempted, &current);
 
+    #[cfg(target_os = "windows")]
+    let diagnostic = {
+        let log = file.with_extension("log");
+        let message = std::fs::read_to_string(&log).ok();
+        let _ = std::fs::remove_file(log);
+        message
+    };
+    #[cfg(not(target_os = "windows"))]
+    let diagnostic = None;
     Ok(Some(UpdateReport {
+        diagnostic: diagnostic.filter(|_| !ok),
         attempted: pending.attempted,
         current,
         ok,
@@ -1290,118 +1299,8 @@ fn exit_for_install<R: Runtime>(app: &AppHandle<R>) {
 
 // -------------------------------------------------------------------- Windows
 
-/// The helper for `bundle.nsis`. Two things make or break it:
-///
-/// * NSIS cannot replace a running executable, so it waits for this process
-///   *and* the WebView2 children to be gone. The previous version launched the
-///   installer in the background and reopened the app immediately, so the old
-///   executable was running again before the installer could replace it — which
-///   is exactly "it restarts, and it is still the old version".
-/// * `/D=<dir>` must be the last parameter and must not be quoted, so the
-///   installer call goes through a one-line `.bat` instead of `cmd /c` from
-///   PowerShell, where the quoting rules quietly break paths with spaces.
-///
-/// It then checks that the file version actually changed, and reopens the app
-/// either way: a failed update must not leave the user without one.
 #[cfg(target_os = "windows")]
-const INSTALL_SCRIPT_PS1: &str = r#"# Written by Novion; deleted when it finishes.
-$ErrorActionPreference = 'Stop'
-$AppExe = @@EXE@@
-$AppDir = @@DIR@@
-$AppImage = @@IMAGE@@
-$Installer = @@INSTALLER@@
-$Expected = @@EXPECTED@@
-$AppPid = @@PID@@
-$BatPath = Join-Path ([IO.Path]::GetTempPath()) ('novion-install-' + [Guid]::NewGuid().ToString('N') + '.bat')
-
-function Start-App {
-  if (Test-Path -LiteralPath $AppExe) {
-    try { Start-Process -FilePath $AppExe | Out-Null; return $true } catch { }
-  }
-  return $false
-}
-
-function Get-AppVersion {
-  $item = Get-Item -LiteralPath $AppExe -ErrorAction SilentlyContinue
-  if (-not $item) { return '' }
-  return [string]$item.VersionInfo.ProductVersion
-}
-
-function Test-Writable([string]$Dir) {
-  try {
-    $probe = Join-Path $Dir ('.novion-write-test-' + [Guid]::NewGuid().ToString('N'))
-    [IO.File]::WriteAllText($probe, 'ok')
-    Remove-Item -LiteralPath $probe -Force
-    return $true
-  } catch { return $false }
-}
-
-function Wait-ForExit {
-  for ($i = 0; $i -lt 900; $i++) {
-    $byId = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
-    $byName = Get-Process -Name $AppImage -ErrorAction SilentlyContinue
-    if (-not $byId -and -not $byName) { return $true }
-    Start-Sleep -Milliseconds 200
-  }
-  return $false
-}
-
-Wait-ForExit | Out-Null
-
-if (-not (Test-Path -LiteralPath $Installer)) {
-  Start-App | Out-Null
-  exit 1
-}
-
-$before = Get-AppVersion
-
-# cmd reads a .bat in the OEM code page, not in UTF-8
-$oem = [Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage
-$bat = '@echo off' + "`r`n" + '"' + $Installer + '" /S /D=' + $AppDir + "`r`n"
-[IO.File]::WriteAllText($BatPath, $bat, [Text.Encoding]::GetEncoding($oem))
-
-$elevate = -not (Test-Writable $AppDir)
-
-$installerName = [IO.Path]::GetFileNameWithoutExtension($Installer)
-$installed = $false
-for ($attempt = 1; $attempt -le 3; $attempt++) {
-  try {
-    if ($elevate) {
-      # `-Wait` is ignored together with `-Verb`, so the process is polled
-      Start-Process -FilePath $BatPath -Verb RunAs | Out-Null
-      for ($i = 0; $i -lt 600; $i++) {
-        if (Get-Process -Name $installerName -ErrorAction SilentlyContinue) { break }
-        Start-Sleep -Milliseconds 200
-      }
-      for ($i = 0; $i -lt 900; $i++) {
-        if (-not (Get-Process -Name $installerName -ErrorAction SilentlyContinue)) { break }
-        Start-Sleep -Milliseconds 200
-      }
-    } else {
-      Start-Process -FilePath $BatPath -Wait -WindowStyle Hidden | Out-Null
-    }
-    # a silent NSIS install can return before the last file lands
-    for ($i = 0; $i -lt 100; $i++) {
-      if ((Get-AppVersion) -ne $before) { $installed = $true; break }
-      Start-Sleep -Milliseconds 200
-    }
-    if ($installed) { break }
-  } catch {
-  }
-  Start-Sleep -Milliseconds 500
-}
-
-Remove-Item -LiteralPath $BatPath -Force -ErrorAction SilentlyContinue
-
-Start-App | Out-Null
-Remove-Item -LiteralPath $Installer -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
-"#;
-
-#[cfg(target_os = "windows")]
-fn ps_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
+const INSTALL_SCRIPT_PS1: &str = include_str!("update-windows.ps1");
 
 #[cfg(target_os = "windows")]
 fn windows_install<R: Runtime>(
@@ -1414,11 +1313,9 @@ fn windows_install<R: Runtime>(
         .parent()
         .ok_or_else(|| AppError::new("update_unavailable", "找不到程序所在目录"))?
         .to_path_buf();
-    // `Get-Process -Name` takes the image name without `.exe`
-    let image = exe
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Novion".to_string());
+    let diagnostic = pending_file(app)
+        .ok_or_else(|| AppError::new("update_unavailable", "找不到更新配置目录"))?
+        .with_extension("log");
 
     write_pending(
         app,
@@ -1430,24 +1327,14 @@ fn windows_install<R: Runtime>(
         },
     );
 
-    let script = fill(
-        INSTALL_SCRIPT_PS1,
-        &[
-            ("@@EXE@@", ps_quote(&exe.to_string_lossy())),
-            ("@@DIR@@", ps_quote(&install_dir.to_string_lossy())),
-            ("@@IMAGE@@", ps_quote(&image)),
-            ("@@INSTALLER@@", ps_quote(&archive.to_string_lossy())),
-            ("@@EXPECTED@@", ps_quote(expected)),
-            ("@@PID@@", std::process::id().to_string()),
-        ],
-    );
+    let _ = std::fs::write(&diagnostic, "PowerShell: startup");
 
     let script_path =
         std::env::temp_dir().join(format!("novion-update-{}.ps1", std::process::id()));
     // UTF-8 with BOM: PowerShell 5.1 reads a BOM-less script as ANSI and would
     // mangle the paths.
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
-    bytes.extend_from_slice(script.as_bytes());
+    bytes.extend_from_slice(INSTALL_SCRIPT_PS1.as_bytes());
     if let Err(err) = std::fs::write(&script_path, bytes) {
         clear_pending(app);
         return Err(AppError::new(
@@ -1468,7 +1355,18 @@ fn windows_install<R: Runtime>(
             "Bypass",
             "-File",
         ])
+        .current_dir(std::env::temp_dir())
         .arg(&script_path)
+        .arg("-AppExe")
+        .arg(&exe)
+        .arg("-Installer")
+        .arg(archive)
+        .arg("-Expected")
+        .arg(expected)
+        .arg("-AppPid")
+        .arg(std::process::id().to_string())
+        .arg("-Diagnostic")
+        .arg(&diagnostic)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1786,7 +1684,7 @@ mod tests {
         assert!(newest_published(releases, "0.0.10").is_none());
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn script_placeholders_are_substituted() {
         let out = fill(

@@ -245,7 +245,6 @@ export function AgentSidebar() {
   const loadView = useAgent((s) => s.loadView);
   const remote = useRemote((s) => !!s.status?.connected);
   const width = useUi((s) => s.agentWidth);
-  const tabsEnabled = useUi((s) => s.features.tabs);
   const close = useUi((s) => s.setAgentOpen);
   const askConfirm = useUi((s) => s.askConfirm);
   const openSettings = useUi((s) => s.setSettingsOpen);
@@ -342,10 +341,7 @@ export function AgentSidebar() {
     >
       <AgentResizer width={width} />
       <div
-        className={cn(
-          "flex shrink-0 items-center gap-1.5 border-b border-border/70 px-3",
-          tabsEnabled ? "h-9" : "h-[42px]",
-        )}
+        className="flex h-[var(--titlebar-height)] shrink-0 items-center gap-1.5 border-b border-border/70 px-3 pt-[var(--titlebar-inset)]"
       >
         <Bot className="size-4 shrink-0 text-brand" strokeWidth={1.9} />
         <span className="shrink-0 text-[12.5px] font-medium">{t("Agent")}</span>
@@ -467,7 +463,7 @@ export function AgentSidebar() {
             </select>}
             {selection ? <div className="mb-2 flex items-start gap-2 rounded-lg bg-brand-soft p-2 text-xs">
               <span className="line-clamp-3 flex-1 break-all">{selection.text}</span>
-              <button aria-label={t("Cancel")} onClick={() => useAgent.setState({ selectionDraft: null })}><X className="size-4" /></button>
+              <button className="grid size-4 shrink-0 place-items-center" aria-label={t("Cancel")} onClick={() => useAgent.setState({ selectionDraft: null })}><X className="size-4" /></button>
             </div> : selectedDocId && (
               <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
                 <span className="shrink-0">{t("Current note")}</span>
@@ -533,7 +529,7 @@ export function AgentButton() {
       onClick={() => open(true)}
       aria-label={t("Open Agent")}
       title={t("Open Agent")}
-      className="absolute right-2 top-1 z-40 flex size-7 cursor-pointer items-center justify-center rounded-md text-brand transition-colors hover:bg-brand/10 active:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring"
+      className="absolute right-2 top-[var(--titlebar-center)] z-40 -translate-y-1/2 flex size-7 cursor-pointer items-center justify-center rounded-md text-brand transition-colors hover:bg-brand/10 active:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Bot aria-hidden="true" className="size-4.5" strokeWidth={1.9} />
     </button>

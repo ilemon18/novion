@@ -1,3 +1,4 @@
+import { textblockTypeInputRule } from "@tiptap/react";
 import CodeBlock from "@tiptap/extension-code-block";
 import { LANGUAGES, resolveLanguage } from "@/lib/highlight/languages";
 import { t } from "@/i18n";
@@ -12,6 +13,13 @@ import { t } from "@/i18n";
  * existing Markdown / HTML export keeps working.
  */
 export const CodeBlockView = CodeBlock.extend({
+  addInputRules() {
+    return [
+      textblockTypeInputRule({ find: /^```$/, type: this.type }),
+      ...(this.parent?.() ?? []),
+    ];
+  },
+
   addNodeView() {
     return ({ node, editor, getPos }) => {
       let current = node;

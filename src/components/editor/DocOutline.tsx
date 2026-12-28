@@ -180,7 +180,7 @@ export function DocOutline({ items, editor, scrollRef, onClose }: Props) {
                 aria-label={open ? t("Collapse") : t("Expand")}
                 aria-expanded={open}
                 onClick={() => toggle(item.pos)}
-                className="mt-[2px] flex size-[15px] shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground"
+                className="mt-[3px] flex h-[1lh] w-[15px] shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground"
               >
                 <ChevronRight
                   className={cn("size-3.5 transition-transform duration-100", open && "rotate-90")}

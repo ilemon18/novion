@@ -166,7 +166,7 @@ export function TabBar({ ids, activeId, split, toggleSplit }: { split: boolean; 
     <div
       data-tauri-drag-region={isMac ? "deep" : undefined}
       className={cn(
-        "relative z-30 flex h-9 shrink-0 items-stretch bg-sidebar pt-1 pr-[var(--agent-space,0px)]",
+        "relative z-30 flex h-[var(--titlebar-height)] shrink-0 items-stretch bg-sidebar pt-[var(--titlebar-inset)] pr-[var(--agent-space,0px)]",
         leading,
       )}
     >
@@ -203,7 +203,7 @@ export function TabBar({ ids, activeId, split, toggleSplit }: { split: boolean; 
       {activeId && ids.length > 1 && <button type="button" aria-pressed={split}
         title={split ? t("Close split") : t("Split editor")}
         aria-label={split ? t("Close split") : t("Split editor")}
-        className="mx-1 rounded px-2 hover:bg-accent aria-pressed:text-brand"
+        className="mx-1 grid size-8 shrink-0 place-items-center self-center rounded hover:bg-accent aria-pressed:text-brand"
         onClick={toggleSplit}><Columns2 className="size-4" /></button>}
       <TabContextMenu menu={menu} onClose={() => setMenu(null)} />
     </div>
