@@ -46,7 +46,11 @@ try {
   $options.UseShellExecute = $true
   $probe = Join-Path $AppDir ([IO.Path]::GetRandomFileName())
   try {
-    [IO.FileStream]::new($probe, 'CreateNew', 'Write', 'None', 1, [IO.FileOptions]::DeleteOnClose).Dispose()
+    # PowerShell 5.1 needs explicit enums to distinguish FileAccess from FileSystemRights.
+    [IO.FileStream]::new(
+      $probe, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+      [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose
+    ).Dispose()
   } catch [UnauthorizedAccessException] {
     $options.Verb = 'RunAs'
   }
