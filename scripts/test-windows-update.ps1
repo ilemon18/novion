@@ -1,13 +1,17 @@
 # Run under Windows PowerShell 5.1, using a disposable executable in both roles.
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:TEMP ("Novion & " + [char]0x6d4b + [char]0x8bd5 + " " + [Guid]::NewGuid())
+$passed = $false
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
   $exe = Join-Path $root 'fixture.exe'
   $installer = Join-Path $root 'installer.exe'
   $log = Join-Path $root 'report.log'
   $script = Join-Path $root 'helper.ps1'
-  Add-Type -OutputAssembly $exe -OutputType ConsoleApplication -TypeDefinition @'
+  # Compile outside the test host so it cannot keep fixture.exe loaded.
+  $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
+  $source = Join-Path $root 'fixture.cs'
+  Set-Content -LiteralPath $source -Encoding ASCII -Value @'
 using System;
 using System.IO;
 using System.Reflection;
@@ -24,6 +28,8 @@ public class Fixture {
   }
 }
 '@
+  & $compiler /nologo /target:exe "/out:$exe" $source
+  if ($LASTEXITCODE -ne 0) { throw "Fixture compilation failed: $LASTEXITCODE" }
   Copy-Item -LiteralPath $exe -Destination $installer
   foreach ($case in @(
     @{ code = 17; version = '1.2.3'; message = 'NSIS: exit=17' },
@@ -41,6 +47,20 @@ public class Fixture {
     Remove-Item -LiteralPath "$root/restarted"
   }
   if (Test-Path -LiteralPath $installer) { throw 'Installer not cleaned up' }
+  $passed = $true
 } finally {
-  Remove-Item -LiteralPath $root -Recurse -Force
+  # The restart marker can appear just before Windows releases the executable.
+  for ($attempt = 1; $attempt -le 50; $attempt++) {
+    try {
+      Remove-Item -LiteralPath $root -Recurse -Force
+      break
+    } catch {
+      if ($attempt -eq 50) {
+        if ($passed) { throw }
+        Write-Warning "Cleanup failed for $root : $_"
+        break
+      }
+      Start-Sleep -Milliseconds 100
+    }
+  }
 }
