@@ -905,6 +905,11 @@ pub async fn update_install<R: Runtime>(
 
     #[cfg(target_os = "windows")]
     {
+        let mut file = tokio::fs::File::open(&archive)
+            .await
+            .map_err(|err| AppError::io("读取更新包失败", err))?;
+        validate_windows_installer(&archive, &mut file).await?;
+        drop(file);
         return windows_install(&app, &archive, &expected);
     }
 
@@ -1299,6 +1304,42 @@ fn exit_for_install<R: Runtime>(app: &AppHandle<R>) {
 
 // -------------------------------------------------------------------- Windows
 
+// Reject renamed downloads and non-PE responses before quitting. This is a
+// format check only; the manifest digest is checked during download.
+#[cfg(any(target_os = "windows", test))]
+async fn validate_windows_installer(
+    path: &Path,
+    file: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin),
+) -> AppResult<()> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let invalid = || AppError::new("update_invalid", "Windows 更新包格式错误，请重新下载");
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err(invalid());
+    }
+    let mut header = [0; 64];
+    file.read_exact(&mut header).await.map_err(|_| invalid())?;
+    // The DOS header stores the offset of the PE signature at 0x3c.
+    let offset = u32::from_le_bytes([header[60], header[61], header[62], header[63]]);
+    if &header[..2] != b"MZ" || offset < 64 {
+        return Err(invalid());
+    }
+    file.seek(std::io::SeekFrom::Start(offset.into()))
+        .await
+        .map_err(|_| invalid())?;
+    let mut signature = [0; 4];
+    file.read_exact(&mut signature)
+        .await
+        .map_err(|_| invalid())?;
+    if &signature != b"PE\0\0" {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 const INSTALL_SCRIPT_PS1: &str = include_str!("update-windows.ps1");
 
@@ -1393,6 +1434,27 @@ fn windows_install<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn windows_install_requires_exe_and_pe_signature() {
+        let mut bytes = vec![0; 132];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[60] = 128;
+        bytes[128..].copy_from_slice(b"PE\0\0");
+        let exe = Path::new("novion-win-1.2.3.EXE");
+        let check = |path: &'static Path, data: Vec<u8>| async move {
+            validate_windows_installer(path, &mut std::io::Cursor::new(data)).await
+        };
+        assert!(check(exe, bytes.clone()).await.is_ok());
+        assert!(check(Path::new("download.bin"), bytes.clone())
+            .await
+            .is_err());
+        assert!(check(exe, b"<html>".to_vec()).await.is_err());
+        bytes[128] = 0;
+        assert!(check(exe, bytes.clone()).await.is_err());
+        bytes.truncate(64);
+        assert!(check(exe, bytes).await.is_err());
+    }
 
     fn asset(name: &str) -> Asset {
         Asset {

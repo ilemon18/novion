@@ -20,7 +20,7 @@ public class Fixture {
   public static int Main(string[] args) {
     string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
     if (args.Length == 0) {
-      File.WriteAllText(Path.Combine(root, "restarted"), "ok");
+      File.WriteAllText(Path.Combine(root, "restarted"), Environment.CurrentDirectory);
       return 0;
     }
     if (String.Join(" ", args) != "/S /UPDATE /D=" + root) return 91;
@@ -44,6 +44,7 @@ public class Fixture {
     for ($i = 0; $i -lt 50 -and !(Test-Path -LiteralPath "$root/restarted"); $i++) {
       Start-Sleep -Milliseconds 100
     }
+    if ([IO.File]::ReadAllText("$root/restarted") -ne $root) { throw 'Wrong restart directory' }
     Remove-Item -LiteralPath "$root/restarted"
   }
   if (Test-Path -LiteralPath $installer) { throw 'Installer not cleaned up' }

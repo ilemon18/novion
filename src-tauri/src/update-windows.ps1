@@ -43,7 +43,8 @@ try {
   $options.FileName = $Installer
   $options.Arguments = "/S /UPDATE /D=$AppDir"
   $options.WorkingDirectory = [IO.Path]::GetTempPath()
-  $options.UseShellExecute = $true
+  # Run the installer directly, independent of Shell file associations.
+  $options.UseShellExecute = $false
   $probe = Join-Path $AppDir ([IO.Path]::GetRandomFileName())
   try {
     # PowerShell 5.1 needs explicit enums to distinguish FileAccess from FileSystemRights.
@@ -52,6 +53,8 @@ try {
       [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose
     ).Dispose()
   } catch [UnauthorizedAccessException] {
+    # Only elevation needs ShellExecute.
+    $options.UseShellExecute = $true
     $options.Verb = 'RunAs'
   }
   $process = [Diagnostics.Process]::Start($options)
@@ -72,7 +75,13 @@ try {
   Write-Diagnostic ("${stage}: " + $_.Exception.Message)
 } finally {
   if ($restart -and (Test-Path -LiteralPath $AppExe)) {
-    try { Start-Process -FilePath $AppExe -WorkingDirectory $AppDir }
+    try {
+      $launch = [Diagnostics.ProcessStartInfo]::new()
+      $launch.FileName = $AppExe
+      $launch.WorkingDirectory = $AppDir
+      $launch.UseShellExecute = $false
+      [Diagnostics.Process]::Start($launch).Dispose()
+    }
     catch { Write-Diagnostic ("restart: " + $_.Exception.Message) }
   }
   Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
